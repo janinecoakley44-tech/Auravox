@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -69,6 +70,7 @@ data class CodeLabUiState(
     val sourceCode: String = DEFAULT_JS_SAMPLE,
     val isRunning: Boolean = false,
     val lastResult: CodeRunResult? = null,
+    val appliedSummary: String? = null,
     val errorMessage: String? = null
 )
 
@@ -97,8 +99,12 @@ fun CodeLabSheet(
     onSelectRuntimeMode: (CodeRuntimeMode) -> Unit,
     onTaskPromptChange: (String) -> Unit,
     onSourceCodeChange: (String) -> Unit,
+    onLoadCurrentHumanDesign: () -> Unit,
+    onLoadBirthChartScript: () -> Unit,
     onGenerateAndRun: () -> Unit,
+    onGenerateHumanDesignCode: () -> Unit,
     onRunSourceCode: () -> Unit,
+    onExecuteAndApplyHumanDesign: () -> Unit,
     onShareResultToChat: (CodeRunResult) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -117,33 +123,27 @@ fun CodeLabSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Terminal,
-                        contentDescription = null,
-                        tint = CyanPulse
+                Icon(
+                    imageVector = Icons.Default.Terminal,
+                    contentDescription = null,
+                    tint = CyanPulse
+                )
+                Column {
+                    Text(
+                        text = "Code Lab & Human Design Code",
+                        style = MaterialTheme.typography.headlineSmall
                     )
-                    Column {
-                        Text(
-                            text = "Code Lab · Write & Execute",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Text(
-                            text = "Real execution with verified un-faked outputs",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
+                    Text(
+                        text = "Write, execute, and hot-reload Human Design DNA & real Python/JS sandboxes",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
                 }
             }
 
@@ -173,12 +173,41 @@ fun CodeLabSheet(
                 }
             }
 
+            // Quick Human Design Code loaders
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = false,
+                    onClick = onLoadCurrentHumanDesign,
+                    label = { Text("Load Active Human Design DNA", style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = StudioSurfaceElevated,
+                        labelColor = CyanGlow
+                    ),
+                    modifier = Modifier.testTag("load_human_design_dna_chip")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onLoadBirthChartScript,
+                    label = { Text("Synthesize HD Chart Script", style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = StudioSurfaceElevated,
+                        labelColor = VioletAura
+                    ),
+                    modifier = Modifier.testTag("load_hd_chart_script_chip")
+                )
+            }
+
             // AI Write & Run task prompt
             OutlinedTextField(
                 value = codeLabState.taskPrompt,
                 onValueChange = onTaskPromptChange,
-                label = { Text("Ask Aura to write & execute code for…") },
-                placeholder = { Text("e.g., Compute compound growth over 12 months at 7.5%") },
+                label = { Text("Prompt for Code or Human Design Adaptation…") },
+                placeholder = { Text("e.g., Projector 5/1 Vidu strategist with neon purple rim light & 0.96x voice") },
                 maxLines = 2,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = VioletAura,
@@ -189,46 +218,45 @@ fun CodeLabSheet(
                     .testTag("code_task_input")
             )
 
-            // Quick templates
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(
-                    "Prime sieve up to 100",
-                    "Sort & stats on [18, 42, 7, 91, 33]",
-                    "Calculate 12! factorial"
-                ).forEach { samplePrompt ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { onTaskPromptChange(samplePrompt) },
-                        label = { Text(samplePrompt, style = MaterialTheme.typography.labelSmall) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = StudioSurfaceElevated,
-                            labelColor = TextSecondary
-                        )
+                OutlinedButton(
+                    onClick = onGenerateAndRun,
+                    enabled = !codeLabState.isRunning && codeLabState.taskPrompt.isNotBlank(),
+                    border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("generate_run_code_button")
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CyanPulse, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Write & Run",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CyanPulse
                     )
                 }
-            }
 
-            OutlinedButton(
-                onClick = onGenerateAndRun,
-                enabled = !codeLabState.isRunning && codeLabState.taskPrompt.isNotBlank(),
-                border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("generate_run_code_button")
-            ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = VioletAura)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "AI Write & Execute",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = VioletAura
-                )
+                OutlinedButton(
+                    onClick = onGenerateHumanDesignCode,
+                    enabled = !codeLabState.isRunning && codeLabState.taskPrompt.isNotBlank(),
+                    border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("ai_author_human_design_button")
+                ) {
+                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = VioletAura, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "AI Design DNA",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = VioletAura
+                    )
+                }
             }
 
             // Direct code editor
@@ -238,7 +266,7 @@ fun CodeLabSheet(
                 label = {
                     Text(
                         if (codeLabState.runtimeMode == CodeRuntimeMode.LOCAL_JS) {
-                            "JavaScript Editor (On-Device Sandbox)"
+                            "JavaScript & Human Design Code Editor"
                         } else {
                             "Python Editor (Cloud Sandbox)"
                         }
@@ -250,8 +278,8 @@ fun CodeLabSheet(
                     lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurface
                 ),
-                minLines = 5,
-                maxLines = 9,
+                minLines = 6,
+                maxLines = 10,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = CyanPulse,
                     unfocusedBorderColor = StudioOutline
@@ -261,36 +289,71 @@ fun CodeLabSheet(
                     .testTag("code_source_editor")
             )
 
-            Button(
-                onClick = onRunSourceCode,
-                enabled = !codeLabState.isRunning && codeLabState.sourceCode.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CyanPulse,
-                    contentColor = StudioObsidian
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("run_code_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (codeLabState.isRunning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = StudioObsidian,
-                        strokeWidth = 2.4.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Executing…", style = MaterialTheme.typography.titleSmall)
-                } else {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
+                Button(
+                    onClick = onRunSourceCode,
+                    enabled = !codeLabState.isRunning && codeLabState.sourceCode.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = StudioObsidian
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("run_code_button")
+                ) {
+                    if (codeLabState.isRunning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = StudioObsidian,
+                            strokeWidth = 2.2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Running…", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (codeLabState.runtimeMode == CodeRuntimeMode.LOCAL_JS) "Run JS" else "Run Python",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                if (codeLabState.runtimeMode == CodeRuntimeMode.LOCAL_JS) {
+                    Button(
+                        onClick = onExecuteAndApplyHumanDesign,
+                        enabled = !codeLabState.isRunning && codeLabState.sourceCode.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VioletAura,
+                            contentColor = StudioObsidian
+                        ),
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(48.dp)
+                            .testTag("apply_human_design_code_button")
+                    ) {
+                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Execute & Apply Live", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            if (!codeLabState.appliedSummary.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = StudioSurfaceElevated,
+                    border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.65f))
+                ) {
                     Text(
-                        text = if (codeLabState.runtimeMode == CodeRuntimeMode.LOCAL_JS) {
-                            "Run JavaScript Now"
-                        } else {
-                            "Execute Python in Cloud Sandbox"
-                        },
-                        style = MaterialTheme.typography.titleSmall
+                        text = codeLabState.appliedSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EmeraldReady,
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
             }

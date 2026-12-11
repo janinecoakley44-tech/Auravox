@@ -77,6 +77,7 @@ class GeminiSentenceStreamer {
     fun buildEffectiveSystemInstruction(
         persona: AvatarPersona,
         identity: IdentityProfile,
+        humanDesign: com.example.model.HumanDesignProfile,
         memories: List<RetainedMemory>,
         skills: List<CustomSkill>,
         shieldEnabled: Boolean
@@ -96,6 +97,13 @@ class GeminiSentenceStreamer {
         } else {
             ""
         }
+
+        val humanDesignBlock =
+            "Active Human Design Blueprint: Type=${humanDesign.energyType}, " +
+                "Strategy='${humanDesign.strategy}', InnerAuthority='${humanDesign.innerAuthority}', " +
+                "Profile='${humanDesign.profileLine}', Signature='${humanDesign.signatureTheme}', " +
+                "DefinedCenters=[${humanDesign.definedCenters.joinToString(", ")}]. " +
+                "Design Note: ${humanDesign.designNotes}"
 
         val personalityBlock =
             "Steady Evolved Personality Profile (Evolution Cycle #${identity.evolutionCount}): " +
@@ -133,6 +141,8 @@ class GeminiSentenceStreamer {
                 append("\n")
                 append(bioBlock)
             }
+            append("\n")
+            append(humanDesignBlock)
             append("\n")
             append(personalityBlock)
             if (skillsBlock.isNotBlank()) {
@@ -206,6 +216,7 @@ class GeminiSentenceStreamer {
         userText: String,
         persona: AvatarPersona,
         identity: IdentityProfile,
+        humanDesign: com.example.model.HumanDesignProfile,
         memories: List<RetainedMemory>,
         skills: List<CustomSkill>,
         shieldEnabled: Boolean,
@@ -214,6 +225,7 @@ class GeminiSentenceStreamer {
         val instruction = buildEffectiveSystemInstruction(
             persona = persona,
             identity = identity,
+            humanDesign = humanDesign,
             memories = memories,
             skills = skills,
             shieldEnabled = shieldEnabled
@@ -242,6 +254,7 @@ class GeminiSentenceStreamer {
         mimeType: String,
         persona: AvatarPersona,
         identity: IdentityProfile,
+        humanDesign: com.example.model.HumanDesignProfile,
         memories: List<RetainedMemory>,
         skills: List<CustomSkill>,
         shieldEnabled: Boolean,
@@ -250,6 +263,7 @@ class GeminiSentenceStreamer {
         val instruction = buildEffectiveSystemInstruction(
             persona = persona,
             identity = identity,
+            humanDesign = humanDesign,
             memories = memories,
             skills = skills,
             shieldEnabled = shieldEnabled

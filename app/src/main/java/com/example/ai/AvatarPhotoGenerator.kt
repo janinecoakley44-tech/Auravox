@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.example.model.AvatarAppearance
+import com.example.model.FaceLandmarks
 import com.example.model.FacialHairStyle
 import com.example.model.HairStyle
 import com.google.firebase.Firebase
@@ -42,6 +43,25 @@ private val TRANSIENT_PHRASES = listOf(
     "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
 )
 
+enum class ViduStudioLook(val label: String, val lightingDirective: String) {
+    CINEMA_OBSIDIAN(
+        "Cinema Obsidian",
+        "soft sculptural warm key light, subtle cyan rim light, dark obsidian studio background, 85mm cinema lens shallow depth of field"
+    ),
+    NEON_EDITORIAL(
+        "Neon Editorial",
+        "dramatic cyan and violet dual rim lights, crisp editorial beauty dish key light, dark studio atmosphere, 85mm anamorphic film look"
+    ),
+    GOLDEN_85MM(
+        "Golden 85mm",
+        "warm golden-hour cinema key light, subtle amber hair light, deep dark neutral backdrop, ultra-detailed photorealistic skin pores"
+    ),
+    CYBER_NOIR(
+        "Cyber Noir",
+        "moody low-key chiaroscuro studio lighting, cool emerald edge light, clean obsidian studio depth"
+    )
+}
+
 class AvatarPhotoGenerator {
 
     private val rigSchema = Schema.obj(
@@ -66,6 +86,13 @@ class AvatarPhotoGenerator {
                 description = "Facial hair style visible in photo"
             ),
             "attireColorHex" to Schema.string(description = "6-digit RRGGBB hex color of upper garment or collar"),
+            "leftEyeX" to Schema.double(description = "Normalized X [0.2..0.48] of viewer-left eye center"),
+            "leftEyeY" to Schema.double(description = "Normalized Y [0.2..0.6] of viewer-left eye center"),
+            "rightEyeX" to Schema.double(description = "Normalized X [0.52..0.8] of viewer-right eye center"),
+            "rightEyeY" to Schema.double(description = "Normalized Y [0.2..0.6] of viewer-right eye center"),
+            "mouthX" to Schema.double(description = "Normalized X [0.3..0.7] of mouth center"),
+            "mouthY" to Schema.double(description = "Normalized Y [0.4..0.8] of mouth center"),
+            "mouthWidthFrac" to Schema.double(description = "Normalized mouth width [0.08..0.28] relative to image width"),
             "vibeSummary" to Schema.string(description = "Concise 8-12 word description of the avatar styling")
         )
     )
@@ -143,9 +170,9 @@ class AvatarPhotoGenerator {
         val prompt = content {
             image(photo)
             text(
-                "Analyze the person or portrait in this photo and extract accurate visual rig parameters " +
-                    "so a real-time 2.5D animated digital human avatar matches their appearance (skin tone, " +
-                    "hair color and style, eye color, lip tone, facial proportions, glasses, facial hair, and attire)."
+                "Analyze the person or portrait in this photo and extract accurate visual rig parameters AND normalized " +
+                    "facial landmarks (leftEyeX, leftEyeY, rightEyeX, rightEyeY, mouthX, mouthY, mouthWidthFrac) " +
+                    "so a real-time Vidu-style digital human stage can animate blinking, eye glints, and lip-sync accurately."
             )
         }
 
@@ -162,10 +189,19 @@ class AvatarPhotoGenerator {
         }
 
         val json = JSONObject(jsonText)
+        val landmarks = FaceLandmarks(
+            leftEyeX = json.optDouble("leftEyeX", 0.415).toFloat().coerceIn(0.20f, 0.48f),
+            leftEyeY = json.optDouble("leftEyeY", 0.430).toFloat().coerceIn(0.20f, 0.62f),
+            rightEyeX = json.optDouble("rightEyeX", 0.585).toFloat().coerceIn(0.52f, 0.80f),
+            rightEyeY = json.optDouble("rightEyeY", 0.430).toFloat().coerceIn(0.20f, 0.62f),
+            mouthX = json.optDouble("mouthX", 0.500).toFloat().coerceIn(0.30f, 0.70f),
+            mouthY = json.optDouble("mouthY", 0.600).toFloat().coerceIn(0.40f, 0.80f),
+            mouthWidthFrac = json.optDouble("mouthWidthFrac", 0.155).toFloat().coerceIn(0.08f, 0.28f)
+        )
         return AvatarAppearance(
             displayName = json.optString("displayName", "Aura").trim().ifBlank { "Aura" },
-            skinToneHex = parseHexColor(json.optString("skinToneHex"), 0xFFF0C4AC),
-            skinShadowHex = parseHexColor(json.optString("skinShadowHex"), 0xFFC88D72),
+            skinToneHex = parseHexColor(json.optString("skinToneHex"), 0xFFD9A384),
+            skinShadowHex = parseHexColor(json.optString("skinShadowHex"), 0xFFA66F55),
             hairColorHex = parseHexColor(json.optString("hairColorHex"), 0xFF231B24),
             hairHighlightHex = parseHexColor(json.optString("hairHighlightHex"), 0xFF4B3A4E),
             hairStyle = parseHairStyle(json.optString("hairStyle")),
@@ -177,23 +213,27 @@ class AvatarPhotoGenerator {
             glassesColorHex = parseHexColor(json.optString("glassesColorHex"), 0xFFCBD5E1),
             facialHair = parseFacialHair(json.optString("facialHair")),
             attireColorHex = parseHexColor(json.optString("attireColorHex"), 0xFF1B253B),
-            vibeSummary = json.optString("vibeSummary", "Generated from your photo"),
+            landmarks = landmarks,
+            vibeSummary = json.optString("vibeSummary", "Extracted Vidu Photo Rig"),
             isFromPhoto = true
         )
     }
 
     /**
-     * Generates a studio-lit digital human portrait from the user's photo using Gemini Nano Banana 2.1.
+     * Generates a Vidu-grade studio cinema portrait from a reference photo using Gemini Nano Banana 2.1.
      */
-    suspend fun generateStudioPortrait(photo: Bitmap): Bitmap {
+    suspend fun generateStudioPortrait(
+        photo: Bitmap,
+        studioLook: ViduStudioLook = ViduStudioLook.CINEMA_OBSIDIAN
+    ): Bitmap {
         val response = withTimeout(60_000L) {
             studioPortraitModel.generateContent(
                 content {
                     image(photo)
                     text(
-                        "Create a photorealistic front-facing digital human studio headshot inspired by this person, " +
-                            "centered looking straight at the camera with a calm, neutral closed-mouth expression, " +
-                            "soft cinematic key light and subtle cyan rim light on a clean dark obsidian studio background."
+                        "Create a hyper-realistic front-facing cinematic film-still medium close-up portrait preserving this exact person's identity, " +
+                            "centered squarely looking straight into the lens with a calm, neutral closed-mouth expression, " +
+                            "${studioLook.lightingDirective}, photorealistic skin texture and eyes, Vidu AI digital human aesthetic, no text or watermarks."
                     )
                 }
             )

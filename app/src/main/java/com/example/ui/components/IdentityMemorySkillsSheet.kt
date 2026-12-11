@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Flag
@@ -76,6 +77,7 @@ import com.example.data.MemorySource
 import com.example.data.RetainedMemory
 import com.example.data.SkillCategory
 import com.example.data.computeEvolutionProgression
+import com.example.model.HumanDesignProfile
 import com.example.ui.theme.CyanDeep
 import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.CyanPulse
@@ -103,11 +105,13 @@ private val STYLE_PRESETS = listOf(
 @Composable
 fun IdentityMemorySkillsSheet(
     identity: IdentityProfile,
+    humanDesign: HumanDesignProfile,
     memories: List<RetainedMemory>,
     skills: List<CustomSkill>,
     checkpoints: List<EvolutionCheckpoint>,
     userEmail: String?,
     onSaveIdentity: (IdentityProfile) -> Unit,
+    onOpenHumanDesignCode: () -> Unit,
     onAddMemory: (String, MemoryCategory) -> Unit,
     onDeleteMemory: (String) -> Unit,
     onAddSkill: (String, String, SkillCategory) -> Unit,
@@ -216,8 +220,10 @@ fun IdentityMemorySkillsSheet(
             when (selectedTab) {
                 0 -> IdentityTabContent(
                     identity = identity,
+                    humanDesign = humanDesign,
                     userEmail = userEmail,
                     onSaveIdentity = onSaveIdentity,
+                    onOpenHumanDesignCode = onOpenHumanDesignCode,
                     onSignOut = onSignOut
                 )
                 1 -> MemoryTabContent(
@@ -248,8 +254,10 @@ fun IdentityMemorySkillsSheet(
 @Composable
 private fun IdentityTabContent(
     identity: IdentityProfile,
+    humanDesign: HumanDesignProfile,
     userEmail: String?,
     onSaveIdentity: (IdentityProfile) -> Unit,
+    onOpenHumanDesignCode: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var companionMode by remember(identity.companionMode) {
@@ -302,6 +310,53 @@ private fun IdentityTabContent(
                     style = MaterialTheme.typography.labelSmall,
                     color = EmeraldReady
                 )
+            }
+        }
+
+        // Active Human Design Blueprint + programmable Human Design Code jump
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = StudioSurfaceElevated,
+            border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = "HUMAN DESIGN CODE · ${humanDesign.energyType.uppercase()} (${humanDesign.profileLine})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanGlow,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Strategy: ${humanDesign.strategy} · Authority: ${humanDesign.innerAuthority}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "Defined Centers: ${humanDesign.definedCenters.joinToString(" · ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+                OutlinedButton(
+                    onClick = onOpenHumanDesignCode,
+                    border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("open_human_design_code_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Code,
+                        contentDescription = null,
+                        tint = VioletAura,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Edit & Execute Human Design Code", color = VioletAura)
+                }
             }
         }
 

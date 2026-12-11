@@ -310,16 +310,20 @@ fun DigitalHumanScreen(
                         ) {
                             DigitalHumanStage(
                                 avatarState = uiState.avatarState,
+                                selectedPersona = uiState.selectedPersona,
                                 liveViseme = liveViseme,
                                 appearance = uiState.appearance,
                                 personaLabel = personaModeLabel,
+                                renderMode = uiState.renderMode,
+                                cameraMotion = uiState.cameraMotion,
                                 soulShieldEnabled = uiState.soulShieldEnabled,
                                 sourcePhotoBitmap = uiState.sourcePhotoBitmap,
                                 studioPortraitBitmap = uiState.studioPortraitBitmap,
-                                useStudioPortrait = uiState.useStudioPortrait,
                                 micLevel = micLevel,
                                 onOpenPhotoGenerator = { showPhotoSheet = true },
                                 onToggleSoulShield = { viewModel.toggleSoulShield() },
+                                onCycleCameraMotion = { viewModel.cycleCameraMotion() },
+                                onToggleRenderMode = { viewModel.toggleRenderMode() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -370,19 +374,23 @@ fun DigitalHumanScreen(
                 } else {
                     DigitalHumanStage(
                         avatarState = uiState.avatarState,
+                        selectedPersona = uiState.selectedPersona,
                         liveViseme = liveViseme,
                         appearance = uiState.appearance,
                         personaLabel = personaModeLabel,
+                        renderMode = uiState.renderMode,
+                        cameraMotion = uiState.cameraMotion,
                         soulShieldEnabled = uiState.soulShieldEnabled,
                         sourcePhotoBitmap = uiState.sourcePhotoBitmap,
                         studioPortraitBitmap = uiState.studioPortraitBitmap,
-                        useStudioPortrait = uiState.useStudioPortrait,
                         micLevel = micLevel,
                         onOpenPhotoGenerator = { showPhotoSheet = true },
                         onToggleSoulShield = { viewModel.toggleSoulShield() },
+                        onCycleCameraMotion = { viewModel.cycleCameraMotion() },
+                        onToggleRenderMode = { viewModel.toggleRenderMode() },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 200.dp, max = 264.dp)
+                            .heightIn(min = 210.dp, max = 278.dp)
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -452,13 +460,17 @@ fun DigitalHumanScreen(
     if (showPhotoSheet) {
         PhotoAvatarSheet(
             appearance = uiState.appearance,
+            selectedPersona = uiState.selectedPersona,
+            renderMode = uiState.renderMode,
+            cameraMotion = uiState.cameraMotion,
             sourcePhotoBitmap = uiState.sourcePhotoBitmap,
             studioPortraitBitmap = uiState.studioPortraitBitmap,
-            useStudioPortrait = uiState.useStudioPortrait,
             photoGenState = uiState.photoGenState,
+            onSelectPersona = { viewModel.selectPersona(it) },
+            onSelectRenderMode = { viewModel.setRenderMode(it) },
+            onSelectCameraMotion = { viewModel.setCameraMotion(it) },
             onPhotoUriPicked = { viewModel.onPhotoPicked(it) },
-            onGenerateStudioPortrait = { viewModel.generateAiStudioPortraitFromCurrentPhoto() },
-            onToggleStudioPortrait = { viewModel.toggleStudioPortraitDisplay(it) },
+            onGenerateStudioPortrait = { look -> viewModel.generateAiStudioPortraitFromCurrentPhoto(look) },
             onResetToDefault = { viewModel.resetAvatarToDefault() },
             onDismiss = {
                 viewModel.dismissPhotoError()
@@ -470,11 +482,17 @@ fun DigitalHumanScreen(
     if (showStudioSheet) {
         IdentityMemorySkillsSheet(
             identity = uiState.identity,
+            humanDesign = uiState.humanDesign,
             memories = uiState.memories,
             skills = uiState.skills,
             checkpoints = uiState.checkpoints,
             userEmail = userEmail,
             onSaveIdentity = { viewModel.saveIdentity(it) },
+            onOpenHumanDesignCode = {
+                showStudioSheet = false
+                viewModel.loadCurrentHumanDesignIntoCodeLab()
+                showCodeLabSheet = true
+            },
             onAddMemory = { fact, cat -> viewModel.trainMemory(fact, cat) },
             onDeleteMemory = { viewModel.deleteMemory(it) },
             onAddSkill = { title, inst, cat -> viewModel.addSkill(title, inst, cat) },
@@ -497,8 +515,12 @@ fun DigitalHumanScreen(
             onSelectRuntimeMode = { viewModel.setCodeRuntimeMode(it) },
             onTaskPromptChange = { viewModel.updateCodeLabPrompt(it) },
             onSourceCodeChange = { viewModel.updateCodeLabSource(it) },
+            onLoadCurrentHumanDesign = { viewModel.loadCurrentHumanDesignIntoCodeLab() },
+            onLoadBirthChartScript = { viewModel.loadBirthHumanDesignScriptIntoCodeLab() },
             onGenerateAndRun = { viewModel.generateAndRunCodeLabTask() },
+            onGenerateHumanDesignCode = { viewModel.generateHumanDesignCodeFromPrompt() },
             onRunSourceCode = { viewModel.runCodeLabSource() },
+            onExecuteAndApplyHumanDesign = { viewModel.executeAndApplyHumanDesignCode() },
             onShareResultToChat = { result ->
                 showCodeLabSheet = false
                 viewModel.shareCodeResultToChat(result)

@@ -14,9 +14,11 @@ import com.example.ai.CodeExecutionEngine
 import com.example.ai.CodeRunResult
 import com.example.ai.CodeRuntimeMode
 import com.example.ai.GeminiSentenceStreamer
+import com.example.ai.HumanDesignCodeEngine
 import com.example.ai.MemoryEvolutionEngine
 import com.example.ai.SoulShieldPolicy
 import com.example.ai.StreamEvent
+import com.example.ai.ViduStudioLook
 import com.example.audio.SpeechSynthesisEngine
 import com.example.audio.VisemeGenerator
 import com.example.audio.VoiceNoteRecorder
@@ -34,10 +36,13 @@ import com.example.model.AvatarPersona
 import com.example.model.AvatarPersonas
 import com.example.model.AvatarState
 import com.example.model.ChatMessage
+import com.example.model.HumanDesignProfile
 import com.example.model.LiveVisemeState
 import com.example.model.PipelineEventLog
 import com.example.model.PipelineTelemetry
+import com.example.model.RenderMode
 import com.example.model.SpeechChunkPayload
+import com.example.model.ViduCameraMotion
 import com.example.model.VoiceOption
 import com.example.ui.components.CodeLabUiState
 import com.example.ui.components.DEFAULT_JS_SAMPLE
@@ -78,13 +83,15 @@ data class DigitalHumanUiState(
     val selectedPersona: AvatarPersona = AvatarPersonas.defaultList.first(),
     val appearance: AvatarAppearance = AvatarAppearance(),
     val identity: IdentityProfile = IdentityProfile(),
+    val humanDesign: HumanDesignProfile = AvatarPersonas.defaultList.first().defaultHumanDesign,
+    val renderMode: RenderMode = RenderMode.VIDU_CINEMA,
+    val cameraMotion: ViduCameraMotion = ViduCameraMotion.CINEMA_DOLLY,
     val memories: List<RetainedMemory> = emptyList(),
     val skills: List<CustomSkill> = emptyList(),
     val checkpoints: List<EvolutionCheckpoint> = emptyList(),
     val latestGrowthNote: String? = null,
     val sourcePhotoBitmap: Bitmap? = null,
     val studioPortraitBitmap: Bitmap? = null,
-    val useStudioPortrait: Boolean = false,
     val photoGenState: PhotoGenState = PhotoGenState.Idle,
     val soulShieldEnabled: Boolean = true,
     val messages: List<ChatMessage> = emptyList(),
@@ -122,6 +129,7 @@ class DigitalHumanViewModel(
     private val sentenceStreamer = GeminiSentenceStreamer()
     private val memoryEvolutionEngine = MemoryEvolutionEngine()
     private val codeExecutionEngine = CodeExecutionEngine(application.applicationContext)
+    private val humanDesignEngine = HumanDesignCodeEngine()
     private val speechEngine = SpeechSynthesisEngine(application.applicationContext)
     private val photoGenerator = AvatarPhotoGenerator()
     private val voiceRecorder = VoiceNoteRecorder()
@@ -257,7 +265,7 @@ class DigitalHumanViewModel(
         }
     }
 
-    // --- Code Lab (Write, Run & Execute Real Code) ---
+    // --- Code Lab & Executable Human Design Code ---
 
     fun setCodeRuntimeMode(mode: CodeRuntimeMode) {
         _codeLabState.update { current ->
@@ -269,6 +277,7 @@ class DigitalHumanViewModel(
                 } else {
                     current.sourceCode
                 },
+                appliedSummary = null,
                 errorMessage = null
             )
         }
@@ -279,7 +288,204 @@ class DigitalHumanViewModel(
     }
 
     fun updateCodeLabSource(code: String) {
-        _codeLabState.update { it.copy(sourceCode = code) }
+        _codeLabState.update { it.copy(sourceCode = code, appliedSummary = null) }
+    }
+
+    fun loadCurrentHumanDesignIntoCodeLab() {
+        val state = _uiState.value
+        val script = humanDesignEngine.serializeToExecutableCode(
+            identity = state.identity,
+            humanDesign = state.humanDesign,
+            appearance = state.appearance,
+            renderMode = state.renderMode,
+            cameraMotion = state.cameraMotion,
+            speechRate = state.speechRate
+        )
+        _codeLabState.update {
+            it.copy(
+                runtimeMode = CodeRuntimeMode.LOCAL_JS,
+                sourceCode = script,
+                appliedSummary = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun loadBirthHumanDesignScriptIntoCodeLab() {
+        val promptSeed = _codeLabState.value.taskPrompt.trim().ifBlank {
+            _uiState.value.humanDesign.designNotes
+        }
+        val script = humanDesignEngine.buildBirthBlueprintCalculatorScript(
+            birthDate = "1996-05-14",
+            focusIntent = promptSeed
+        )
+        _codeLabState.update {
+            it.copy(
+                runtimeMode = CodeRuntimeMode.LOCAL_JS,
+                sourceCode = script,
+                appliedSummary = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun generateHumanDesignCodeFromPrompt() {
+        val snapshot = _codeLabState.value
+        val brief = snapshot.taskPrompt.trim()
+        if (brief.isEmpty() || snapshot.isRunning) return
+
+        val state = _uiState.value
+        val seedCode = snapshot.sourceCode.ifBlank {
+            humanDesignEngine.serializeToExecutableCode(
+                identity = state.identity,
+                humanDesign = state.humanDesign,
+                appearance = state.appearance,
+                renderMode = state.renderMode,
+                cameraMotion = state.cameraMotion,
+                speechRate = state.speechRate
+            )
+        }
+
+        activeCodeJob?.cancel()
+        activeCodeJob = viewModelScope.launch {
+            _codeLabState.update {
+                it.copy(
+                    runtimeMode = CodeRuntimeMode.LOCAL_JS,
+                    isRunning = true,
+                    appliedSummary = null,
+                    errorMessage = null
+                )
+            }
+            try {
+                val (generatedCode, summary) = humanDesignEngine.generateDesignCodeFromPrompt(brief, seedCode)
+                val execResult = codeExecutionEngine.runLocalJavaScript(generatedCode)
+                val patch = humanDesignEngine.parseExecutedBlueprintResult(execResult, state.humanDesign)
+                if (patch != null) {
+                    applyHumanDesignPatch(patch)
+                    _codeLabState.update {
+                        it.copy(
+                            isRunning = false,
+                            sourceCode = generatedCode,
+                            lastResult = execResult.copy(explanation = summary),
+                            appliedSummary = "${patch.summary} · Saved live"
+                        )
+                    }
+                } else {
+                    _codeLabState.update {
+                        it.copy(
+                            isRunning = false,
+                            sourceCode = generatedCode,
+                            lastResult = execResult,
+                            errorMessage = if (execResult.succeeded) {
+                                "Code executed, but return object did not match Human Design schema."
+                            } else {
+                                execResult.stdout
+                            }
+                        )
+                    }
+                }
+                appendCodeEventLog(execResult)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Human Design Code generation failed", e)
+                _codeLabState.update {
+                    it.copy(
+                        isRunning = false,
+                        errorMessage = e.localizedMessage ?: "Failed to generate Human Design Code."
+                    )
+                }
+            }
+        }
+    }
+
+    fun executeAndApplyHumanDesignCode() {
+        val snapshot = _codeLabState.value
+        val code = snapshot.sourceCode.trim()
+        if (code.isEmpty() || snapshot.isRunning) return
+
+        activeCodeJob?.cancel()
+        activeCodeJob = viewModelScope.launch {
+            _codeLabState.update { it.copy(isRunning = true, appliedSummary = null, errorMessage = null) }
+            try {
+                val result = codeExecutionEngine.runLocalJavaScript(code)
+                val patch = humanDesignEngine.parseExecutedBlueprintResult(result, _uiState.value.humanDesign)
+                if (patch != null) {
+                    applyHumanDesignPatch(patch)
+                    _codeLabState.update {
+                        it.copy(
+                            isRunning = false,
+                            lastResult = result,
+                            appliedSummary = "${patch.summary} · Active on Digital Human"
+                        )
+                    }
+                } else {
+                    _codeLabState.update {
+                        it.copy(
+                            isRunning = false,
+                            lastResult = result,
+                            errorMessage = if (result.succeeded) {
+                                "Executed cleanly, but did not return a Human Design JSON object."
+                            } else {
+                                "Execution error — Human Design was not modified."
+                            }
+                        )
+                    }
+                }
+                appendCodeEventLog(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Human Design Code apply failed", e)
+                _codeLabState.update {
+                    it.copy(
+                        isRunning = false,
+                        errorMessage = e.localizedMessage ?: "Human Design execution failed."
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun applyHumanDesignPatch(patch: com.example.ai.AppliedHumanDesignPatch) {
+        val current = _uiState.value
+        val nextIdentity = current.identity.copy(
+            avatarName = patch.avatarName ?: current.identity.avatarName,
+            companionMode = patch.companionMode?.name ?: current.identity.companionMode,
+            communicationStyle = patch.communicationStyle ?: current.identity.communicationStyle,
+            warmthLevel = patch.warmthLevel ?: current.identity.warmthLevel,
+            curiosityLevel = patch.curiosityLevel ?: current.identity.curiosityLevel,
+            directnessLevel = patch.directnessLevel ?: current.identity.directnessLevel,
+            humorLevel = patch.humorLevel ?: current.identity.humorLevel
+        )
+        val nextRate = patch.speechRate ?: current.speechRate
+        speechEngine.configureVoice(nextRate, current.selectedPersona.pitch)
+
+        _uiState.update { state ->
+            state.copy(
+                identity = nextIdentity,
+                humanDesign = patch.humanDesign,
+                renderMode = patch.renderMode ?: state.renderMode,
+                cameraMotion = patch.cameraMotion ?: state.cameraMotion,
+                speechRate = nextRate,
+                appearance = state.appearance.copy(
+                    displayName = nextIdentity.avatarName,
+                    rimLightHex = patch.rimLightHex ?: state.appearance.rimLightHex,
+                    hairStyle = patch.hairStyle ?: state.appearance.hairStyle,
+                    hasGlasses = patch.hasGlasses ?: state.appearance.hasGlasses
+                ),
+                latestGrowthNote = patch.summary
+            )
+        }
+        repository.saveIdentityProfile(nextIdentity)
+        appendEventLog(
+            "human_design_code",
+            JSONObject()
+                .put("type", "human_design_applied")
+                .put("energy_type", patch.humanDesign.energyType)
+                .put("profile", patch.humanDesign.profileLine)
+                .put("render_mode", (patch.renderMode ?: current.renderMode).name)
+        )
     }
 
     fun runCodeLabSource() {
@@ -289,7 +495,7 @@ class DigitalHumanViewModel(
 
         activeCodeJob?.cancel()
         activeCodeJob = viewModelScope.launch {
-            _codeLabState.update { it.copy(isRunning = true, errorMessage = null) }
+            _codeLabState.update { it.copy(isRunning = true, appliedSummary = null, errorMessage = null) }
             try {
                 val result = when (snapshot.runtimeMode) {
                     CodeRuntimeMode.LOCAL_JS -> codeExecutionEngine.runLocalJavaScript(code)
@@ -320,7 +526,7 @@ class DigitalHumanViewModel(
 
         activeCodeJob?.cancel()
         activeCodeJob = viewModelScope.launch {
-            _codeLabState.update { it.copy(isRunning = true, errorMessage = null) }
+            _codeLabState.update { it.copy(isRunning = true, appliedSummary = null, errorMessage = null) }
             try {
                 val result = when (snapshot.runtimeMode) {
                     CodeRuntimeMode.LOCAL_JS -> codeExecutionEngine.generateAndRunLocalJavaScript(task)
@@ -565,12 +771,51 @@ class DigitalHumanViewModel(
     fun selectPersona(persona: AvatarPersona) {
         stopCurrentTurn()
         speechEngine.configureVoice(persona.speechRate, persona.pitch)
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            val updatedAppearance = if (current.appearance.isFromPhoto) {
+                current.appearance
+            } else {
+                current.appearance.copy(
+                    displayName = persona.name,
+                    rimLightHex = persona.defaultRimLightHex,
+                    landmarks = persona.defaultLandmarks,
+                    vibeSummary = "Vidu 85mm Cinema · ${persona.name}"
+                )
+            }
+            current.copy(
                 selectedPersona = persona,
+                humanDesign = persona.defaultHumanDesign,
+                appearance = updatedAppearance,
                 speechRate = persona.speechRate,
                 errorMessage = null
             )
+        }
+    }
+
+    fun setRenderMode(mode: RenderMode) {
+        _uiState.update { it.copy(renderMode = mode) }
+    }
+
+    fun toggleRenderMode() {
+        _uiState.update {
+            val next = if (it.renderMode == RenderMode.VIDU_CINEMA) {
+                RenderMode.PARAMETRIC_RIG
+            } else {
+                RenderMode.VIDU_CINEMA
+            }
+            it.copy(renderMode = next)
+        }
+    }
+
+    fun setCameraMotion(motion: ViduCameraMotion) {
+        _uiState.update { it.copy(cameraMotion = motion) }
+    }
+
+    fun cycleCameraMotion() {
+        _uiState.update { state ->
+            val list = ViduCameraMotion.entries
+            val next = list[(list.indexOf(state.cameraMotion) + 1) % list.size]
+            state.copy(cameraMotion = next)
         }
     }
 
@@ -609,10 +854,6 @@ class DigitalHumanViewModel(
         )
     }
 
-    fun toggleStudioPortraitDisplay(useStudio: Boolean) {
-        _uiState.update { it.copy(useStudioPortrait = useStudio && it.studioPortraitBitmap != null) }
-    }
-
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
@@ -623,19 +864,23 @@ class DigitalHumanViewModel(
 
     fun resetAvatarToDefault() {
         activePhotoJob?.cancel()
-        val currentName = _uiState.value.identity.avatarName
+        val persona = _uiState.value.selectedPersona
         _uiState.update {
             it.copy(
-                appearance = AvatarAppearance(displayName = currentName),
+                appearance = AvatarAppearance(
+                    displayName = persona.name,
+                    rimLightHex = persona.defaultRimLightHex,
+                    landmarks = persona.defaultLandmarks
+                ),
                 sourcePhotoBitmap = null,
                 studioPortraitBitmap = null,
-                useStudioPortrait = false,
+                renderMode = RenderMode.VIDU_CINEMA,
                 photoGenState = PhotoGenState.Idle
             )
         }
         appendEventLog(
             "avatar_rig",
-            JSONObject().put("type", "avatar_rig").put("source", "default_aura")
+            JSONObject().put("type", "avatar_rig").put("source", "default_vidu_cast")
         )
     }
 
@@ -643,18 +888,18 @@ class DigitalHumanViewModel(
         activePhotoJob?.cancel()
         activePhotoJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(photoGenState = PhotoGenState.Loading("Decoding photo & extracting facial rig…"))
+                it.copy(photoGenState = PhotoGenState.Loading("Decoding photo & extracting Vidu facial landmarks…"))
             }
             try {
                 val bitmap = photoGenerator.decodeDownscaledBitmap(application, uri)
                     ?: throw IllegalArgumentException("Could not read selected image.")
-                _uiState.update { it.copy(sourcePhotoBitmap = bitmap) }
+                _uiState.update { it.copy(sourcePhotoBitmap = bitmap, studioPortraitBitmap = null) }
 
                 val rig = photoGenerator.extractRigFromPhoto(bitmap)
                 _uiState.update {
                     it.copy(
                         appearance = rig,
-                        useStudioPortrait = false,
+                        renderMode = RenderMode.VIDU_CINEMA,
                         photoGenState = PhotoGenState.Idle
                     )
                 }
@@ -662,7 +907,7 @@ class DigitalHumanViewModel(
                     "avatar_rig",
                     JSONObject()
                         .put("type", "avatar_rig")
-                        .put("source", "photo_multimodal")
+                        .put("source", "photo_multimodal_landmarks")
                         .put("name", rig.displayName)
                         .put("hair_style", rig.hairStyle.name)
                         .put("glasses", rig.hasGlasses)
@@ -682,25 +927,28 @@ class DigitalHumanViewModel(
         }
     }
 
-    fun generateAiStudioPortraitFromCurrentPhoto() {
+    fun generateAiStudioPortraitFromCurrentPhoto(look: ViduStudioLook = ViduStudioLook.CINEMA_OBSIDIAN) {
         val photo = _uiState.value.sourcePhotoBitmap ?: return
         activePhotoJob?.cancel()
         activePhotoJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(photoGenState = PhotoGenState.Loading("Generating AI Studio Portrait (may take 30–60s)…"))
+                it.copy(photoGenState = PhotoGenState.Loading("Synthesizing ${look.label} Vidu portrait (30–60s)…"))
             }
             try {
-                val portrait = photoGenerator.generateStudioPortrait(photo)
+                val portrait = photoGenerator.generateStudioPortrait(photo, look)
                 _uiState.update {
                     it.copy(
                         studioPortraitBitmap = portrait,
-                        useStudioPortrait = true,
+                        renderMode = RenderMode.VIDU_CINEMA,
                         photoGenState = PhotoGenState.Idle
                     )
                 }
                 appendEventLog(
                     "studio_portrait",
-                    JSONObject().put("type", "studio_portrait").put("model", "gemini-nano-banana-2.1")
+                    JSONObject()
+                        .put("type", "studio_portrait")
+                        .put("look", look.label)
+                        .put("model", "gemini-nano-banana-2.1")
                 )
             } catch (e: TimeoutCancellationException) {
                 _uiState.update {
@@ -886,6 +1134,7 @@ class DigitalHumanViewModel(
                 userText = userText,
                 persona = stateSnapshot.selectedPersona,
                 identity = stateSnapshot.identity,
+                humanDesign = stateSnapshot.humanDesign,
                 memories = stateSnapshot.memories,
                 skills = stateSnapshot.skills,
                 shieldEnabled = shieldEnabled,
@@ -912,6 +1161,7 @@ class DigitalHumanViewModel(
                 mimeType = "audio/wav",
                 persona = stateSnapshot.selectedPersona,
                 identity = stateSnapshot.identity,
+                humanDesign = stateSnapshot.humanDesign,
                 memories = stateSnapshot.memories,
                 skills = stateSnapshot.skills,
                 shieldEnabled = shieldEnabled,

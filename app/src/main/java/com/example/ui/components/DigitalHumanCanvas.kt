@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -62,7 +63,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -75,10 +75,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AvatarAppearance
+import com.example.model.AvatarPersona
 import com.example.model.AvatarState
 import com.example.model.FacialHairStyle
 import com.example.model.HairStyle
 import com.example.model.LiveVisemeState
+import com.example.model.RenderMode
+import com.example.model.ViduCameraMotion
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.CyanPulse
@@ -96,16 +99,20 @@ import kotlin.math.sin
 @Composable
 fun DigitalHumanStage(
     avatarState: AvatarState,
+    selectedPersona: AvatarPersona,
     liveViseme: LiveVisemeState,
     appearance: AvatarAppearance,
     personaLabel: String,
+    renderMode: RenderMode,
+    cameraMotion: ViduCameraMotion,
     soulShieldEnabled: Boolean,
     sourcePhotoBitmap: Bitmap?,
     studioPortraitBitmap: Bitmap?,
-    useStudioPortrait: Boolean,
     micLevel: Float,
     onOpenPhotoGenerator: () -> Unit,
     onToggleSoulShield: () -> Unit,
+    onCycleCameraMotion: () -> Unit,
+    onToggleRenderMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val stageDescription = stringResource(R.string.cd_avatar_stage)
@@ -184,30 +191,26 @@ fun DigitalHumanStage(
         )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (useStudioPortrait && studioPortraitBitmap != null) {
-                val breathScale = 1f + sin(clockSec * 1.6f) * 0.012f + smoothEnergy * 0.025f
-                Image(
-                    bitmap = studioPortraitBitmap.asImageBitmap(),
-                    contentDescription = "AI Generated Studio Portrait",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = breathScale
-                            scaleY = breathScale
-                        }
+            if (renderMode == RenderMode.VIDU_CINEMA) {
+                ViduLivingPortraitLayer(
+                    persona = selectedPersona,
+                    appearance = appearance,
+                    cameraMotion = cameraMotion,
+                    avatarState = avatarState,
+                    clockSec = clockSec,
+                    orbitAngle = orbitAngle,
+                    accentColor = accentColor,
+                    soulShieldEnabled = soulShieldEnabled,
+                    sourcePhotoBitmap = sourcePhotoBitmap,
+                    studioPortraitBitmap = studioPortraitBitmap,
+                    jawOpen = smoothJaw,
+                    mouthWidth = smoothWidth,
+                    lipRound = smoothRound,
+                    teethVisible = smoothTeeth,
+                    lipPress = smoothPress,
+                    vocalEnergy = smoothEnergy,
+                    modifier = Modifier.fillMaxSize()
                 )
-                // Overlay subtle acoustic resonance + Coded Soul Shield on top of studio portrait
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawPortraitOverlay(
-                        clockSec = clockSec,
-                        orbitAngle = orbitAngle,
-                        avatarState = avatarState,
-                        accentColor = accentColor,
-                        vocalEnergy = smoothEnergy,
-                        soulShieldEnabled = soulShieldEnabled
-                    )
-                }
             } else {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawLifelikeDigitalHuman(
@@ -343,13 +346,68 @@ fun DigitalHumanStage(
                     }
                 }
 
-                VisemeHudPill(
-                    avatarState = avatarState,
-                    liveViseme = liveViseme,
-                    jawOpen = smoothJaw,
-                    vocalEnergy = smoothEnergy,
-                    accentColor = accentColor
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = onToggleRenderMode,
+                            shape = RoundedCornerShape(14.dp),
+                            color = StudioObsidian.copy(alpha = 0.80f),
+                            border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("render_mode_toggle_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Videocam,
+                                    contentDescription = "Switch Vidu Cinema and 2.5D Rig mode",
+                                    tint = CyanGlow,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (renderMode == RenderMode.VIDU_CINEMA) "VIDU" else "2.5D",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanGlow
+                                )
+                            }
+                        }
+
+                        if (renderMode == RenderMode.VIDU_CINEMA) {
+                            Surface(
+                                onClick = onCycleCameraMotion,
+                                shape = RoundedCornerShape(14.dp),
+                                color = StudioObsidian.copy(alpha = 0.80f),
+                                border = BorderStroke(1.dp, StudioOutline),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("camera_motion_pill")
+                            ) {
+                                Text(
+                                    text = cameraMotion.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    VisemeHudPill(
+                        avatarState = avatarState,
+                        liveViseme = liveViseme,
+                        jawOpen = smoothJaw,
+                        vocalEnergy = smoothEnergy,
+                        accentColor = accentColor
+                    )
+                }
             }
         }
     }
@@ -440,30 +498,7 @@ private fun VisemeHudPill(
     }
 }
 
-private fun DrawScope.drawPortraitOverlay(
-    clockSec: Float,
-    orbitAngle: Float,
-    avatarState: AvatarState,
-    accentColor: Color,
-    vocalEnergy: Float,
-    soulShieldEnabled: Boolean
-) {
-    val cx = size.width * 0.5f
-    val cy = size.height * 0.48f
-    val radius = minOf(size.width, size.height) * 0.38f * (1f + vocalEnergy * 0.08f)
 
-    if (soulShieldEnabled) {
-        drawCodedSoulShield(
-            cx = cx,
-            cy = cy,
-            radius = radius * 1.12f,
-            clockSec = clockSec,
-            orbitAngle = orbitAngle,
-            accentColor = accentColor,
-            vocalEnergy = vocalEnergy
-        )
-    }
-}
 
 private fun DrawScope.drawLifelikeDigitalHuman(
     clockSec: Float,
@@ -826,7 +861,7 @@ private fun DrawScope.drawLifelikeDigitalHuman(
     }
 }
 
-private fun DrawScope.drawCodedSoulShield(
+internal fun DrawScope.drawCodedSoulShield(
     cx: Float,
     cy: Float,
     radius: Float,

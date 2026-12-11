@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,17 +21,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -38,6 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,9 +55,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.example.ai.ViduStudioLook
 import com.example.model.AvatarAppearance
+import com.example.model.AvatarPersona
+import com.example.model.AvatarPersonas
+import com.example.model.RenderMode
+import com.example.model.ViduCameraMotion
 import com.example.ui.PhotoGenState
+import com.example.ui.theme.CyanDeep
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.RoseDeep
 import com.example.ui.theme.RoseError
@@ -62,17 +80,22 @@ import com.example.ui.theme.VioletAura
 @Composable
 fun PhotoAvatarSheet(
     appearance: AvatarAppearance,
+    selectedPersona: AvatarPersona,
+    renderMode: RenderMode,
+    cameraMotion: ViduCameraMotion,
     sourcePhotoBitmap: Bitmap?,
     studioPortraitBitmap: Bitmap?,
-    useStudioPortrait: Boolean,
     photoGenState: PhotoGenState,
+    onSelectPersona: (AvatarPersona) -> Unit,
+    onSelectRenderMode: (RenderMode) -> Unit,
+    onSelectCameraMotion: (ViduCameraMotion) -> Unit,
     onPhotoUriPicked: (android.net.Uri) -> Unit,
-    onGenerateStudioPortrait: () -> Unit,
-    onToggleStudioPortrait: (Boolean) -> Unit,
+    onGenerateStudioPortrait: (ViduStudioLook) -> Unit,
     onResetToDefault: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedLook by remember { mutableStateOf(ViduStudioLook.CINEMA_OBSIDIAN) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -93,20 +116,141 @@ fun PhotoAvatarSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(bottom = 24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Videocam, contentDescription = null, tint = CyanPulse)
+                Column {
+                    Text(
+                        text = "Vidu Digital Human Casting",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(
+                        text = "Photorealistic 60fps living portraits, camera motion & reference-to-human casting.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            // Stage Render Mode selector
             Text(
-                text = "Generate Avatar From Photo",
-                style = MaterialTheme.typography.headlineSmall
-            )
-            Text(
-                text = "Pick any portrait or selfie. Gemini extracts skin tone, hair, eyes, glasses, and facial proportions into an animated digital human rig.",
-                style = MaterialTheme.typography.bodySmall,
+                text = "STAGE RENDER MODE",
+                style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                RenderMode.entries.forEach { mode ->
+                    val selected = renderMode == mode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectRenderMode(mode) },
+                        label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = StudioSurfaceElevated,
+                            labelColor = TextSecondary,
+                            selectedContainerColor = CyanDeep,
+                            selectedLabelColor = CyanGlow
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("casting_render_${mode.name.lowercase()}")
+                    )
+                }
+            }
 
-            // Current extracted avatar summary & photo preview
+            // Camera Motion Selector
+            Text(
+                text = "VIDU CAMERA RIG MOTION",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ViduCameraMotion.entries.forEach { motion ->
+                    FilterChip(
+                        selected = cameraMotion == motion,
+                        onClick = { onSelectCameraMotion(motion) },
+                        label = { Text(motion.label, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = StudioSurfaceElevated,
+                            labelColor = TextSecondary,
+                            selectedContainerColor = CyanDeep,
+                            selectedLabelColor = CyanGlow
+                        )
+                    )
+                }
+            }
+
+            // Instant Photorealistic Vidu Cast presets
+            Text(
+                text = "PHOTOREALISTIC VIDU CAST",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AvatarPersonas.defaultList.forEach { persona ->
+                    val isSelected = selectedPersona.id == persona.id && sourcePhotoBitmap == null
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = StudioSurfaceElevated,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) CyanPulse else StudioOutline
+                        ),
+                        modifier = Modifier
+                            .width(108.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectPersona(persona) }
+                            .testTag("vidu_cast_${persona.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = persona.portraitResId),
+                                contentDescription = persona.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Text(
+                                text = persona.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) CyanGlow else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = persona.defaultHumanDesign.energyType,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Reference Photo summary
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = StudioSurfaceElevated,
@@ -119,9 +263,10 @@ fun PhotoAvatarSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (sourcePhotoBitmap != null) {
+                    val activePreview = studioPortraitBitmap ?: sourcePhotoBitmap
+                    if (activePreview != null) {
                         Image(
-                            bitmap = sourcePhotoBitmap.asImageBitmap(),
+                            bitmap = activePreview.asImageBitmap(),
                             contentDescription = "Selected photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -129,19 +274,14 @@ fun PhotoAvatarSheet(
                                 .clip(RoundedCornerShape(12.dp))
                         )
                     } else {
-                        Box(
+                        Image(
+                            painter = painterResource(id = selectedPersona.portraitResId),
+                            contentDescription = selectedPersona.name,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(60.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(StudioObsidian),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PhotoLibrary,
-                                contentDescription = null,
-                                tint = CyanPulse
-                            )
-                        }
+                        )
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
@@ -159,13 +299,12 @@ fun PhotoAvatarSheet(
                             ColorSwatch(Color(appearance.skinToneHex))
                             ColorSwatch(Color(appearance.hairColorHex))
                             ColorSwatch(Color(appearance.eyeColorHex))
-                            ColorSwatch(Color(appearance.lipToneHex))
+                            ColorSwatch(Color(appearance.rimLightHex))
                         }
                     }
                 }
             }
 
-            // Loading / Error status
             when (photoGenState) {
                 is PhotoGenState.Loading -> {
                     Surface(
@@ -229,15 +368,36 @@ fun PhotoAvatarSheet(
                 Icon(Icons.Default.PhotoLibrary, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (sourcePhotoBitmap == null) "Choose Photo" else "Pick Another Photo",
+                    text = if (sourcePhotoBitmap == null) "Cast From Reference Photo" else "Pick Another Reference Photo",
                     style = MaterialTheme.typography.titleSmall
                 )
             }
 
-            // Optional AI Studio Portrait generation via gemini-nano-banana-2.1
+            // Vidu Studio Lighting Look + Nano Banana Portrait Synthesis
             if (sourcePhotoBitmap != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ViduStudioLook.entries.forEach { look ->
+                        FilterChip(
+                            selected = selectedLook == look,
+                            onClick = { selectedLook = look },
+                            label = { Text(look.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = StudioSurfaceElevated,
+                                labelColor = TextSecondary,
+                                selectedContainerColor = CyanDeep,
+                                selectedLabelColor = CyanGlow
+                            )
+                        )
+                    }
+                }
+
                 OutlinedButton(
-                    onClick = onGenerateStudioPortrait,
+                    onClick = { onGenerateStudioPortrait(selectedLook) },
                     enabled = photoGenState !is PhotoGenState.Loading,
                     border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.7f)),
                     modifier = Modifier
@@ -252,34 +412,14 @@ fun PhotoAvatarSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Render Studio AI Portrait (Blaze)",
+                        text = "Synthesize ${selectedLook.label} Portrait (Blaze)",
                         style = MaterialTheme.typography.titleSmall,
                         color = VioletAura
                     )
                 }
             }
 
-            if (studioPortraitBitmap != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = !useStudioPortrait,
-                        onClick = { onToggleStudioPortrait(false) },
-                        label = { Text("Animated Lip-Sync Rig") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = useStudioPortrait,
-                        onClick = { onToggleStudioPortrait(true) },
-                        label = { Text("Studio AI Portrait") },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            if (appearance.isFromPhoto || studioPortraitBitmap != null) {
+            if (appearance.isFromPhoto || studioPortraitBitmap != null || sourcePhotoBitmap != null) {
                 OutlinedButton(
                     onClick = onResetToDefault,
                     border = BorderStroke(1.dp, StudioOutline),
@@ -290,7 +430,7 @@ fun PhotoAvatarSheet(
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, tint = TextSecondary)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Reset to Default Aura", color = TextSecondary)
+                    Text("Reset to Cast Preset", color = TextSecondary)
                 }
             }
         }
