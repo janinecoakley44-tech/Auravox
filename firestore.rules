@@ -1,0 +1,155 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidIdentity(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.companionMode in ['DIGITAL_TWIN', 'COMPANION'] &&
+             data.avatarName is string && data.avatarName.size() >= 1 && data.avatarName.size() <= 30 &&
+             data.identityBio is string && data.identityBio.size() <= 300 &&
+             data.communicationStyle is string && data.communicationStyle.size() >= 1 && data.communicationStyle.size() <= 40 &&
+             data.warmthLevel is int && data.warmthLevel >= 0 && data.warmthLevel <= 100 &&
+             data.curiosityLevel is int && data.curiosityLevel >= 0 && data.curiosityLevel <= 100 &&
+             data.directnessLevel is int && data.directnessLevel >= 0 && data.directnessLevel <= 100 &&
+             data.humorLevel is int && data.humorLevel >= 0 && data.humorLevel <= 100 &&
+             data.autoEvolveMemory is bool &&
+             data.evolutionCount is int && data.evolutionCount >= 0;
+    }
+
+    function isValidMemory(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.fact is string && data.fact.size() >= 1 && data.fact.size() <= 280 &&
+             data.category in ['PREFERENCE', 'GOAL', 'CONTEXT', 'TRAIT'] &&
+             data.source in ['TRAINED', 'EVOLVED'] &&
+             data.confidence is int && data.confidence >= 1 && data.confidence <= 100;
+    }
+
+    function isValidSkill(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.instruction is string && data.instruction.size() >= 1 && data.instruction.size() <= 400 &&
+             data.category in ['PRODUCTIVITY', 'CREATIVE', 'LEARNING', 'TECHNICAL'] &&
+             data.active is bool;
+    }
+
+    match /users/{userId}/identities/{identityId} {
+      allow get: if isOwner(userId) && isValidId(identityId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(identityId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'companionMode', 'avatarName', 'identityBio',
+                         'communicationStyle', 'warmthLevel', 'curiosityLevel',
+                         'directnessLevel', 'humorLevel', 'autoEvolveMemory',
+                         'evolutionCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'companionMode', 'avatarName', 'identityBio',
+                         'communicationStyle', 'warmthLevel', 'curiosityLevel',
+                         'directnessLevel', 'humorLevel', 'autoEvolveMemory',
+                         'evolutionCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidIdentity(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(identityId) &&
+                       isValidIdentity(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'companionMode', 'avatarName', 'identityBio', 'communicationStyle',
+                         'warmthLevel', 'curiosityLevel', 'directnessLevel', 'humorLevel',
+                         'autoEvolveMemory', 'evolutionCount', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(identityId);
+    }
+
+    match /users/{userId}/memories/{memoryId} {
+      allow get: if isOwner(userId) && isValidId(memoryId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(memoryId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'fact', 'category', 'source', 'confidence', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fact', 'category', 'source', 'confidence', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidMemory(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(memoryId) &&
+                       isValidMemory(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fact', 'category', 'source', 'confidence', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(memoryId);
+    }
+
+    match /users/{userId}/skills/{skillId} {
+      allow get: if isOwner(userId) && isValidId(skillId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(skillId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'instruction', 'category', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'instruction', 'category', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidSkill(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(skillId) &&
+                       isValidSkill(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'instruction', 'category', 'active', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(skillId);
+    }
+  }
+}

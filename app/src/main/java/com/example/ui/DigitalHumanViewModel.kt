@@ -1,13 +1,30 @@
 package com.example.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.AvatarPhotoGenerator
 import com.example.ai.GeminiSentenceStreamer
+import com.example.ai.MemoryEvolutionEngine
+import com.example.ai.SoulShieldPolicy
 import com.example.ai.StreamEvent
 import com.example.audio.SpeechSynthesisEngine
 import com.example.audio.VisemeGenerator
+import com.example.audio.VoiceNoteRecorder
+import com.example.data.AuraProfileRepository
+import com.example.data.CustomSkill
+import com.example.data.IdentityProfile
+import com.example.data.MemoryCategory
+import com.example.data.MemorySource
+import com.example.data.RetainedMemory
+import com.example.data.SkillCategory
+import com.example.model.AvatarAppearance
 import com.example.model.AvatarPersona
 import com.example.model.AvatarPersonas
 import com.example.model.AvatarState
@@ -16,16 +33,20 @@ import com.example.model.LiveVisemeState
 import com.example.model.PipelineEventLog
 import com.example.model.PipelineTelemetry
 import com.example.model.SpeechChunkPayload
+import com.example.model.VoiceOption
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -38,9 +59,25 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val VM_TAG = "DigitalHumanViewModel"
 
+sealed interface PhotoGenState {
+    data object Idle : PhotoGenState
+    data class Loading(val statusLabel: String) : PhotoGenState
+    data class Error(val message: String) : PhotoGenState
+}
+
 data class DigitalHumanUiState(
     val avatarState: AvatarState = AvatarState.IDLE,
     val selectedPersona: AvatarPersona = AvatarPersonas.defaultList.first(),
+    val appearance: AvatarAppearance = AvatarAppearance(),
+    val identity: IdentityProfile = IdentityProfile(),
+    val memories: List<RetainedMemory> = emptyList(),
+    val skills: List<CustomSkill> = emptyList(),
+    val latestGrowthNote: String? = null,
+    val sourcePhotoBitmap: Bitmap? = null,
+    val studioPortraitBitmap: Bitmap? = null,
+    val useStudioPortrait: Boolean = false,
+    val photoGenState: PhotoGenState = PhotoGenState.Idle,
+    val soulShieldEnabled: Boolean = true,
     val messages: List<ChatMessage> = emptyList(),
     val telemetry: PipelineTelemetry = PipelineTelemetry(),
     val eventLogs: List<PipelineEventLog> = emptyList(),
@@ -48,29 +85,240 @@ data class DigitalHumanUiState(
     val speechRate: Float = AvatarPersonas.defaultList.first().speechRate,
     val draftInput: String = "",
     val isListening: Boolean = false,
+    val isRecordingVoiceNote: Boolean = false,
     val errorMessage: String? = null
 )
 
-class DigitalHumanViewModel(application: Application) : AndroidViewModel(application) {
+class DigitalHumanViewModel(
+    private val application: Application,
+    private val userId: String,
+    private val repository: AuraProfileRepository
+) : ViewModel() {
+
+    companion object {
+        fun provideFactory(
+            application: Application,
+            userId: String
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                DigitalHumanViewModel(
+                    application = application,
+                    userId = userId,
+                    repository = AuraProfileRepository(application)
+                )
+            }
+        }
+    }
 
     private val sentenceStreamer = GeminiSentenceStreamer()
+    private val memoryEvolutionEngine = MemoryEvolutionEngine()
     private val speechEngine = SpeechSynthesisEngine(application.applicationContext)
+    private val photoGenerator = AvatarPhotoGenerator()
+    private val voiceRecorder = VoiceNoteRecorder()
 
     private val conversationHistory = mutableListOf<Content>()
     private val logSequence = AtomicLong(0L)
     private val timeFormatter = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     private var activeTurnJob: Job? = null
+    private var activePhotoJob: Job? = null
+    private var activeEvolutionJob: Job? = null
 
-    private val _uiState = MutableStateFlow(DigitalHumanUiState())
+    private val _uiState = MutableStateFlow(
+        DigitalHumanUiState(identity = IdentityProfile(id = "active", userId = userId))
+    )
     val uiState: StateFlow<DigitalHumanUiState> = _uiState.asStateFlow()
 
     val liveViseme: StateFlow<LiveVisemeState> = speechEngine.liveViseme
+    val availableVoices: StateFlow<List<VoiceOption>> = speechEngine.availableVoices
+    val selectedVoiceName: StateFlow<String> = speechEngine.selectedVoiceName
+    val recorderRms: StateFlow<Float> = voiceRecorder.rmsLevel
+    val recorderElapsedSec: StateFlow<Int> = voiceRecorder.elapsedSec
+
+    private val _dictationRms = MutableStateFlow(0f)
+    val dictationRms: StateFlow<Float> = _dictationRms.asStateFlow()
 
     init {
         val persona = _uiState.value.selectedPersona
         speechEngine.configureVoice(persona.speechRate, persona.pitch)
+
+        observeProfileStreams()
+
+        viewModelScope.launch {
+            speechEngine.selectedVoiceName.collect { voiceName ->
+                _uiState.update { state ->
+                    state.copy(
+                        telemetry = state.telemetry.copy(activeVoiceName = voiceName)
+                    )
+                }
+            }
+        }
+        appendEventLog(
+            "soul_shield",
+            JSONObject().put("type", "soul_shield").put("status", "active").put("mode", "grounded_ai")
+        )
         appendEventLog("state", JSONObject().put("type", "state").put("state", "idle"))
+    }
+
+    private fun observeProfileStreams() {
+        viewModelScope.launch {
+            repository.observeIdentity(userId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.e(VM_TAG, "Identity stream failed", error)
+                    _uiState.update {
+                        it.copy(errorMessage = firestoreError?.localizedMessage ?: error.localizedMessage ?: "Failed to sync identity.")
+                    }
+                }
+                .collect { identity ->
+                    _uiState.update { state ->
+                        val updatedAppearance = if (!state.appearance.isFromPhoto) {
+                            state.appearance.copy(displayName = identity.avatarName)
+                        } else {
+                            state.appearance
+                        }
+                        state.copy(
+                            identity = identity,
+                            appearance = updatedAppearance
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            repository.observeMemories(userId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.e(VM_TAG, "Memories stream failed", error)
+                    _uiState.update {
+                        it.copy(errorMessage = firestoreError?.localizedMessage ?: error.localizedMessage ?: "Failed to sync memories.")
+                    }
+                }
+                .collect { memories ->
+                    _uiState.update { it.copy(memories = memories) }
+                }
+        }
+
+        viewModelScope.launch {
+            repository.observeSkills(userId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.e(VM_TAG, "Skills stream failed", error)
+                    _uiState.update {
+                        it.copy(errorMessage = firestoreError?.localizedMessage ?: error.localizedMessage ?: "Failed to sync skills.")
+                    }
+                }
+                .collect { skills ->
+                    _uiState.update { it.copy(skills = skills) }
+                }
+        }
+    }
+
+    fun saveIdentity(updated: IdentityProfile) {
+        viewModelScope.launch {
+            val result = repository.saveIdentityProfile(updated)
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to save identity settings.")
+                }
+            }.onSuccess {
+                appendEventLog(
+                    "identity",
+                    JSONObject()
+                        .put("type", "identity_saved")
+                        .put("mode", updated.companionMode)
+                        .put("name", updated.avatarName)
+                        .put("evolution_count", updated.evolutionCount)
+                )
+            }
+        }
+    }
+
+    fun trainMemory(fact: String, category: MemoryCategory) {
+        viewModelScope.launch {
+            val result = repository.addMemory(
+                fact = fact,
+                category = category,
+                source = MemorySource.TRAINED,
+                confidence = 95
+            )
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to store trained memory.")
+                }
+            }.onSuccess {
+                appendEventLog(
+                    "memory_trained",
+                    JSONObject().put("category", category.name).put("fact", fact.take(120))
+                )
+            }
+        }
+    }
+
+    fun deleteMemory(memoryId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteMemory(memoryId)
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to delete memory.")
+                }
+            }
+        }
+    }
+
+    fun addSkill(title: String, instruction: String, category: SkillCategory) {
+        viewModelScope.launch {
+            val result = repository.addSkill(
+                title = title,
+                instruction = instruction,
+                category = category
+            )
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to add custom skill.")
+                }
+            }.onSuccess {
+                appendEventLog(
+                    "skill_added",
+                    JSONObject().put("title", title).put("category", category.name)
+                )
+            }
+        }
+    }
+
+    fun toggleSkill(skillId: String, active: Boolean) {
+        viewModelScope.launch {
+            val result = repository.toggleSkillActive(skillId, active)
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to update skill.")
+                }
+            }
+        }
+    }
+
+    fun deleteSkill(skillId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteSkill(skillId)
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to delete skill.")
+                }
+            }
+        }
+    }
+
+    fun dismissGrowthNote() {
+        _uiState.update { it.copy(latestGrowthNote = null) }
     }
 
     fun updateDraftInput(text: String) {
@@ -89,6 +337,10 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun selectVoice(voiceId: String) {
+        speechEngine.selectVoice(voiceId)
+    }
+
     fun updateSpeechRate(newRate: Float) {
         val clamped = newRate.coerceIn(0.75f, 1.5f)
         speechEngine.configureVoice(clamped, _uiState.value.selectedPersona.pitch)
@@ -101,11 +353,139 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(isMuted = nextMuted) }
     }
 
+    fun toggleSoulShield() {
+        val next = !_uiState.value.soulShieldEnabled
+        _uiState.update { state ->
+            state.copy(
+                soulShieldEnabled = next,
+                telemetry = state.telemetry.copy(
+                    shieldStatus = if (next) "ACTIVE" else "PAUSED"
+                )
+            )
+        }
+        appendEventLog(
+            "soul_shield",
+            JSONObject()
+                .put("type", "soul_shield")
+                .put("enabled", next)
+                .put("status", if (next) "active" else "paused")
+        )
+    }
+
+    fun toggleStudioPortraitDisplay(useStudio: Boolean) {
+        _uiState.update { it.copy(useStudioPortrait = useStudio && it.studioPortraitBitmap != null) }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun dismissPhotoError() {
+        _uiState.update { it.copy(photoGenState = PhotoGenState.Idle) }
+    }
+
+    fun resetAvatarToDefault() {
+        activePhotoJob?.cancel()
+        val currentName = _uiState.value.identity.avatarName
+        _uiState.update {
+            it.copy(
+                appearance = AvatarAppearance(displayName = currentName),
+                sourcePhotoBitmap = null,
+                studioPortraitBitmap = null,
+                useStudioPortrait = false,
+                photoGenState = PhotoGenState.Idle
+            )
+        }
+        appendEventLog(
+            "avatar_rig",
+            JSONObject().put("type", "avatar_rig").put("source", "default_aura")
+        )
+    }
+
+    fun onPhotoPicked(uri: Uri) {
+        activePhotoJob?.cancel()
+        activePhotoJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(photoGenState = PhotoGenState.Loading("Decoding photo & extracting facial rig…"))
+            }
+            try {
+                val bitmap = photoGenerator.decodeDownscaledBitmap(application, uri)
+                    ?: throw IllegalArgumentException("Could not read selected image.")
+                _uiState.update { it.copy(sourcePhotoBitmap = bitmap) }
+
+                val rig = photoGenerator.extractRigFromPhoto(bitmap)
+                _uiState.update {
+                    it.copy(
+                        appearance = rig,
+                        useStudioPortrait = false,
+                        photoGenState = PhotoGenState.Idle
+                    )
+                }
+                appendEventLog(
+                    "avatar_rig",
+                    JSONObject()
+                        .put("type", "avatar_rig")
+                        .put("source", "photo_multimodal")
+                        .put("name", rig.displayName)
+                        .put("hair_style", rig.hairStyle.name)
+                        .put("glasses", rig.hasGlasses)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Photo-to-avatar generation failed", e)
+                _uiState.update {
+                    it.copy(
+                        photoGenState = PhotoGenState.Error(
+                            e.localizedMessage ?: "Failed to generate avatar from photo."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun generateAiStudioPortraitFromCurrentPhoto() {
+        val photo = _uiState.value.sourcePhotoBitmap ?: return
+        activePhotoJob?.cancel()
+        activePhotoJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(photoGenState = PhotoGenState.Loading("Generating AI Studio Portrait (may take 30–60s)…"))
+            }
+            try {
+                val portrait = photoGenerator.generateStudioPortrait(photo)
+                _uiState.update {
+                    it.copy(
+                        studioPortraitBitmap = portrait,
+                        useStudioPortrait = true,
+                        photoGenState = PhotoGenState.Idle
+                    )
+                }
+                appendEventLog(
+                    "studio_portrait",
+                    JSONObject().put("type", "studio_portrait").put("model", "gemini-nano-banana-2.1")
+                )
+            } catch (e: TimeoutCancellationException) {
+                _uiState.update {
+                    it.copy(photoGenState = PhotoGenState.Error("Studio portrait generation timed out after 60s."))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Studio portrait generation failed", e)
+                _uiState.update {
+                    it.copy(
+                        photoGenState = PhotoGenState.Error(
+                            e.localizedMessage ?: "Studio portrait generation failed."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun onVoiceListeningChanged(listening: Boolean) {
+        if (!listening) _dictationRms.value = 0f
         _uiState.update { current ->
             val nextAvatarState = when {
                 listening -> AvatarState.LISTENING
@@ -116,16 +496,22 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun onVoiceRmsLevel(level: Float) {
+        _dictationRms.value = level
+    }
+
     fun onVoicePartial(partial: String) {
         _uiState.update { it.copy(draftInput = partial) }
     }
 
     fun onVoiceFinal(spokenText: String) {
+        _dictationRms.value = 0f
         _uiState.update { it.copy(draftInput = "", isListening = false) }
         submitUserTurn(spokenText)
     }
 
     fun onVoiceError(message: String) {
+        _dictationRms.value = 0f
         _uiState.update { current ->
             val nextAvatarState = if (current.avatarState == AvatarState.LISTENING) {
                 AvatarState.IDLE
@@ -140,13 +526,60 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun startVoiceNoteRecording() {
+        stopCurrentTurn()
+        val started = voiceRecorder.startRecording()
+        if (started) {
+            _uiState.update {
+                it.copy(
+                    isRecordingVoiceNote = true,
+                    avatarState = AvatarState.LISTENING,
+                    errorMessage = null
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(errorMessage = "Unable to access microphone for voice recording.")
+            }
+        }
+    }
+
+    fun cancelVoiceNoteRecording() {
+        voiceRecorder.cancel()
+        _uiState.update { current ->
+            current.copy(
+                isRecordingVoiceNote = false,
+                avatarState = if (current.avatarState == AvatarState.LISTENING) AvatarState.IDLE else current.avatarState
+            )
+        }
+    }
+
+    fun stopAndSendVoiceNoteRecording() {
+        val note = voiceRecorder.stopAndBuildWav()
+        _uiState.update { it.copy(isRecordingVoiceNote = false) }
+        if (note == null) {
+            _uiState.update {
+                it.copy(
+                    avatarState = AvatarState.IDLE,
+                    errorMessage = "Recording was too short. Hold or speak for at least 1 second."
+                )
+            }
+            return
+        }
+        submitAudioTurn(note.wavBytes, note.durationSec)
+    }
+
     fun clearConversation() {
         stopCurrentTurn()
         conversationHistory.clear()
         _uiState.update {
             it.copy(
                 messages = emptyList(),
-                telemetry = PipelineTelemetry(),
+                latestGrowthNote = null,
+                telemetry = PipelineTelemetry(
+                    activeVoiceName = it.telemetry.activeVoiceName,
+                    shieldStatus = if (it.soulShieldEnabled) "ACTIVE" else "PAUSED"
+                ),
                 eventLogs = emptyList(),
                 errorMessage = null
             )
@@ -179,26 +612,107 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
         val userText = (rawPrompt ?: _uiState.value.draftInput).trim()
         if (userText.isEmpty()) return
 
-        // Interrupt any active turn cleanly before starting the new turn
+        val shieldEnabled = _uiState.value.soulShieldEnabled
+        val shieldCheck = SoulShieldPolicy.inspectInput(userText, shieldEnabled)
+        appendEventLog(
+            "soul_shield",
+            JSONObject()
+                .put("type", "soul_shield")
+                .put("result", shieldCheck.statusLabel)
+                .put("allowed", shieldCheck.allowed)
+        )
+
+        if (!shieldCheck.allowed) {
+            val blockMsg = shieldCheck.blockReason ?: "Request blocked by Soul Shield."
+            _uiState.update { current ->
+                current.copy(
+                    draftInput = if (rawPrompt == null) "" else current.draftInput,
+                    messages = current.messages +
+                        ChatMessage(id = UUID.randomUUID().toString(), isUser = true, text = userText) +
+                        ChatMessage(id = UUID.randomUUID().toString(), isUser = false, text = blockMsg)
+                )
+            }
+            return
+        }
+
+        val stateSnapshot = _uiState.value
+        val historySnapshot = conversationHistory.toList()
+
+        executeTurn(
+            displayUserText = userText,
+            evolutionUserPrompt = userText,
+            clearDraft = rawPrompt == null,
+            historyRecordContent = content("user") { text(userText) }
+        ) { turnStartMs ->
+            sentenceStreamer.streamLlmSentences(
+                history = historySnapshot,
+                userText = userText,
+                persona = stateSnapshot.selectedPersona,
+                identity = stateSnapshot.identity,
+                memories = stateSnapshot.memories,
+                skills = stateSnapshot.skills,
+                shieldEnabled = shieldEnabled,
+                turnStartMs = turnStartMs
+            )
+        }
+    }
+
+    private fun submitAudioTurn(wavBytes: ByteArray, durationSec: Int) {
+        val stateSnapshot = _uiState.value
+        val shieldEnabled = stateSnapshot.soulShieldEnabled
+        val historySnapshot = conversationHistory.toList()
+        val label = "Voice message (${durationSec}s · ${(wavBytes.size / 1024)} KB)"
+
+        executeTurn(
+            displayUserText = label,
+            evolutionUserPrompt = "[User sent a ${durationSec}s spoken voice message]",
+            clearDraft = false,
+            historyRecordContent = content("user") { text("[Spoken voice message, ${durationSec}s]") }
+        ) { turnStartMs ->
+            sentenceStreamer.streamLlmSentencesFromAudio(
+                history = historySnapshot,
+                audioBytes = wavBytes,
+                mimeType = "audio/wav",
+                persona = stateSnapshot.selectedPersona,
+                identity = stateSnapshot.identity,
+                memories = stateSnapshot.memories,
+                skills = stateSnapshot.skills,
+                shieldEnabled = shieldEnabled,
+                turnStartMs = turnStartMs
+            )
+        }
+    }
+
+    private fun executeTurn(
+        displayUserText: String,
+        evolutionUserPrompt: String,
+        clearDraft: Boolean,
+        historyRecordContent: Content,
+        streamFactory: (Long) -> Flow<StreamEvent>
+    ) {
         activeTurnJob?.cancel()
         speechEngine.stop()
 
         val userMsgId = UUID.randomUUID().toString()
         val assistantMsgId = UUID.randomUUID().toString()
-        val persona = _uiState.value.selectedPersona
         val activeRate = _uiState.value.speechRate
-        val historySnapshot = conversationHistory.toList()
+        val shieldEnabled = _uiState.value.soulShieldEnabled
 
         _uiState.update { current ->
             current.copy(
-                draftInput = if (rawPrompt == null) "" else current.draftInput,
+                draftInput = if (clearDraft) "" else current.draftInput,
                 avatarState = AvatarState.THINKING,
                 errorMessage = null,
                 messages = current.messages +
-                    ChatMessage(id = userMsgId, isUser = true, text = userText) +
+                    ChatMessage(id = userMsgId, isUser = true, text = displayUserText) +
                     ChatMessage(id = assistantMsgId, isUser = false, text = "", isStreaming = true),
-                telemetry = PipelineTelemetry(
+                telemetry = current.telemetry.copy(
+                    ttftMs = null,
+                    ttfsMs = null,
+                    ttfaMs = null,
                     activeModel = "gemini-4-hydrogen",
+                    shieldStatus = if (shieldEnabled) "VERIFIED" else "PAUSED",
+                    shieldVerifiedTurns = if (shieldEnabled) current.telemetry.shieldVerifiedTurns + 1 else current.telemetry.shieldVerifiedTurns,
                     queuedSentences = 0,
                     totalChunksSent = 0
                 )
@@ -215,10 +729,32 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
 
             try {
                 coroutineScope {
-                    val speechQueue = Channel<SpeechChunkPayload>(Channel.UNLIMITED)
+                    val sentenceChannel = Channel<String>(Channel.UNLIMITED)
+                    val playbackChannel = Channel<SpeechChunkPayload>(Channel.UNLIMITED)
+
+                    val synthJob = launch {
+                        try {
+                            for (sentence in sentenceChannel) {
+                                val baseChunk = VisemeGenerator.buildSpeechChunk(sentence, activeRate)
+                                val realAudioChunk = speechEngine.synthesizeChunkAudio(baseChunk)
+                                _uiState.update { state ->
+                                    state.copy(
+                                        telemetry = state.telemetry.copy(
+                                            queuedSentences = state.telemetry.queuedSentences + 1,
+                                            totalChunksSent = state.telemetry.totalChunksSent + 1
+                                        )
+                                    )
+                                }
+                                appendSpeechChunkLog(realAudioChunk)
+                                playbackChannel.send(realAudioChunk)
+                            }
+                        } finally {
+                            playbackChannel.close()
+                        }
+                    }
 
                     val consumerJob = launch {
-                        for (chunk in speechQueue) {
+                        for (chunk in playbackChannel) {
                             _uiState.update { state ->
                                 state.copy(
                                     telemetry = state.telemetry.copy(
@@ -226,7 +762,6 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
                                     )
                                 )
                             }
-
                             speechEngine.playChunk(chunk) {
                                 if (!firstAudioLogged) {
                                     firstAudioLogged = true
@@ -247,12 +782,7 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
                     }
 
                     try {
-                        sentenceStreamer.streamLlmSentences(
-                            history = historySnapshot,
-                            userText = userText,
-                            persona = persona,
-                            turnStartMs = turnStartMs
-                        ).collect { event ->
+                        streamFactory(turnStartMs).collect { event ->
                             when (event) {
                                 is StreamEvent.ModelSelected -> {
                                     _uiState.update { state ->
@@ -275,7 +805,6 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
                                 }
 
                                 is StreamEvent.SentenceReady -> {
-                                    val chunk = VisemeGenerator.buildSpeechChunk(event.sentence, activeRate)
                                     if (!firstSentenceLogged) {
                                         firstSentenceLogged = true
                                         _uiState.update { state ->
@@ -284,16 +813,7 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
                                             )
                                         }
                                     }
-                                    _uiState.update { state ->
-                                        state.copy(
-                                            telemetry = state.telemetry.copy(
-                                                queuedSentences = state.telemetry.queuedSentences + 1,
-                                                totalChunksSent = state.telemetry.totalChunksSent + 1
-                                            )
-                                        )
-                                    }
-                                    appendSpeechChunkLog(chunk)
-                                    speechQueue.send(chunk)
+                                    sentenceChannel.send(event.sentence)
                                 }
 
                                 is StreamEvent.Completed -> {
@@ -302,16 +822,19 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
                             }
                         }
                     } finally {
-                        speechQueue.close()
+                        sentenceChannel.close()
                     }
 
+                    synthJob.join()
                     consumerJob.join()
                 }
 
                 if (finalAssistantText.isNotBlank()) {
-                    conversationHistory.add(content("user") { text(userText) })
+                    conversationHistory.add(historyRecordContent)
                     conversationHistory.add(content("model") { text(finalAssistantText) })
                     updateAssistantMessage(assistantMsgId, finalAssistantText, isStreaming = false)
+
+                    triggerBackgroundEvolution(evolutionUserPrompt, finalAssistantText)
                 } else {
                     removeEmptyAssistantBubble(assistantMsgId)
                     _uiState.update {
@@ -354,6 +877,58 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    private fun triggerBackgroundEvolution(userMessage: String, assistantReply: String) {
+        val currentSnapshot = _uiState.value
+        val identity = currentSnapshot.identity
+        if (!identity.autoEvolveMemory) return
+
+        activeEvolutionJob?.cancel()
+        activeEvolutionJob = viewModelScope.launch {
+            val delta = memoryEvolutionEngine.evolveFromTurn(
+                userMessage = userMessage,
+                assistantReply = assistantReply,
+                identity = identity,
+                existingMemories = currentSnapshot.memories
+            ) ?: return@launch
+
+            var evolvedSomething = false
+            if (!delta.newMemoryFact.isNullOrBlank()) {
+                val memResult = repository.addMemory(
+                    fact = delta.newMemoryFact,
+                    category = delta.memoryCategory,
+                    source = MemorySource.EVOLVED,
+                    confidence = delta.confidence
+                )
+                if (memResult.isSuccess) {
+                    evolvedSomething = true
+                }
+            }
+
+            val updatedIdentity = identity.copy(
+                warmthLevel = (identity.warmthLevel + delta.warmthDelta).coerceIn(0, 100),
+                curiosityLevel = (identity.curiosityLevel + delta.curiosityDelta).coerceIn(0, 100),
+                directnessLevel = (identity.directnessLevel + delta.directnessDelta).coerceIn(0, 100),
+                humorLevel = (identity.humorLevel + delta.humorDelta).coerceIn(0, 100),
+                evolutionCount = identity.evolutionCount + 1L
+            )
+            if (evolvedSomething || delta.warmthDelta != 0 || delta.curiosityDelta != 0 ||
+                delta.directnessDelta != 0 || delta.humorDelta != 0
+            ) {
+                repository.saveIdentityProfile(updatedIdentity)
+                val note = delta.growthNote ?: delta.newMemoryFact ?: "Personality weights subtly adapted."
+                _uiState.update { it.copy(latestGrowthNote = note) }
+                appendEventLog(
+                    "evolution",
+                    JSONObject()
+                        .put("type", "self_evolution")
+                        .put("cycle", updatedIdentity.evolutionCount)
+                        .put("new_memory", delta.newMemoryFact ?: "")
+                        .put("note", note)
+                )
+            }
+        }
+    }
+
     private fun updateAssistantMessage(id: String, text: String, isStreaming: Boolean) {
         _uiState.update { current ->
             val updated = current.messages.map { msg ->
@@ -388,6 +963,7 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
             .put("type", "speech_chunk")
             .put("text", chunk.text)
             .put("audio_bytes", chunk.audioByteCount)
+            .put("pcm_active", chunk.synthesizedWav != null)
             .put("viseme_count", chunk.visemes.size)
             .put("visemes_preview", visemeSample)
         appendEventLog("speech_chunk", payload)
@@ -408,6 +984,9 @@ class DigitalHumanViewModel(application: Application) : AndroidViewModel(applica
     override fun onCleared() {
         super.onCleared()
         activeTurnJob?.cancel()
+        activePhotoJob?.cancel()
+        activeEvolutionJob?.cancel()
+        voiceRecorder.destroy()
         speechEngine.shutdown()
     }
 }

@@ -1,0 +1,83 @@
+{
+  "entities": {
+    "IdentityProfile": {
+      "title": "IdentityProfile",
+      "description": "Adaptable Digital Twin or Companion identity and evolving personality traits.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companionMode": { "type": "string", "enum": ["DIGITAL_TWIN", "COMPANION"] },
+        "avatarName": { "type": "string" },
+        "identityBio": { "type": "string" },
+        "communicationStyle": { "type": "string" },
+        "warmthLevel": { "type": "integer" },
+        "curiosityLevel": { "type": "integer" },
+        "directnessLevel": { "type": "integer" },
+        "humorLevel": { "type": "integer" },
+        "autoEvolveMemory": { "type": "boolean" },
+        "evolutionCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "companionMode",
+        "avatarName",
+        "identityBio",
+        "communicationStyle",
+        "warmthLevel",
+        "curiosityLevel",
+        "directnessLevel",
+        "humorLevel",
+        "autoEvolveMemory",
+        "evolutionCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RetainedMemory": {
+      "title": "RetainedMemory",
+      "description": "Trainable or self-evolved memory fact retained by the digital human.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fact": { "type": "string" },
+        "category": { "type": "string", "enum": ["PREFERENCE", "GOAL", "CONTEXT", "TRAIT"] },
+        "source": { "type": "string", "enum": ["TRAINED", "EVOLVED"] },
+        "confidence": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fact", "category", "source", "confidence", "createdAt", "updatedAt"]
+    },
+    "CustomSkill": {
+      "title": "CustomSkill",
+      "description": "User-defined skill capability that shapes digital human behavior.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "instruction": { "type": "string" },
+        "category": { "type": "string", "enum": ["PRODUCTIVITY", "CREATIVE", "LEARNING", "TECHNICAL"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "instruction", "category", "active", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/identities/{identityId}": {
+      "schema": { "$ref": "#/entities/IdentityProfile" },
+      "description": "User-owned Digital Twin / Companion identity and personality parameters."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/RetainedMemory" },
+      "description": "User-owned trained and self-evolving retained memories."
+    },
+    "/users/{userId}/skills/{skillId}": {
+      "schema": { "$ref": "#/entities/CustomSkill" },
+      "description": "User-owned custom skills attached to the digital human."
+    }
+  }
+}

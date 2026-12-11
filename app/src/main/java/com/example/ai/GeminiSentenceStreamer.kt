@@ -1,6 +1,10 @@
 package com.example.ai
 
 import android.util.Log
+import com.example.data.CompanionMode
+import com.example.data.CustomSkill
+import com.example.data.IdentityProfile
+import com.example.data.RetainedMemory
 import com.example.model.AvatarPersona
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -52,17 +56,97 @@ sealed interface StreamEvent {
 
 class GeminiSentenceStreamer {
 
-    private val primaryModels = mutableMapOf<String, GenerativeModel>()
-    private val fallbackModels = mutableMapOf<String, GenerativeModel>()
+    private val primaryModels = LinkedHashMap<String, GenerativeModel>(12, 0.75f, true)
+    private val fallbackModels = LinkedHashMap<String, GenerativeModel>(12, 0.75f, true)
+
+    fun buildEffectiveSystemInstruction(
+        persona: AvatarPersona,
+        identity: IdentityProfile,
+        memories: List<RetainedMemory>,
+        skills: List<CustomSkill>,
+        shieldEnabled: Boolean
+    ): String {
+        val modeDirective = when (CompanionMode.safeValueOf(identity.companionMode)) {
+            CompanionMode.DIGITAL_TWIN ->
+                "Identity Mode: DIGITAL YOU · SELF-MIRROR. Your name is ${identity.avatarName}. " +
+                    "Act as an evolving self-mirror of the user: reflect their phrasing, rhythm, mental models, values, and preferences " +
+                    "from retained memories while staying grounded as their digital reflection."
+            CompanionMode.COMPANION ->
+                "Identity Mode: AI COMPANION. Your name is ${identity.avatarName}. " +
+                    "Act as an adaptive, thoughtful, evolving partner to the user."
+        }
+
+        val bioBlock = if (identity.identityBio.isNotBlank()) {
+            "Identity Bio: ${identity.identityBio.trim()}"
+        } else {
+            ""
+        }
+
+        val personalityBlock =
+            "Evolved Personality Profile (Evolution Cycle #${identity.evolutionCount}): " +
+                "Communication Style='${identity.communicationStyle}', " +
+                "Warmth=${identity.warmthLevel}/100, " +
+                "Curiosity=${identity.curiosityLevel}/100, " +
+                "Directness=${identity.directnessLevel}/100, " +
+                "Humor=${identity.humorLevel}/100. " +
+                "Let these trait levels genuinely shape your tone, pacing, curiosity, and humor."
+
+        val activeSkills = skills.filter { it.active }
+        val skillsBlock = if (activeSkills.isNotEmpty()) {
+            val formatted = activeSkills.take(12).joinToString("\n") {
+                "- [${it.category}] ${it.title}: ${it.instruction}"
+            }
+            "Equipped User-Trained Skills (apply proactively when relevant):\n$formatted"
+        } else {
+            ""
+        }
+
+        val memoryBlock = if (memories.isNotEmpty()) {
+            val formatted = memories.take(20).joinToString("\n") {
+                "- (${it.category}, ${it.source}, ${it.confidence}%): ${it.fact}"
+            }
+            "Retained Long-Term Memories (use naturally without sounding robotic):\n$formatted"
+        } else {
+            ""
+        }
+
+        val combinedPrompt = buildString {
+            append(persona.systemPrompt)
+            append("\n\n")
+            append(modeDirective)
+            if (bioBlock.isNotBlank()) {
+                append("\n")
+                append(bioBlock)
+            }
+            append("\n")
+            append(personalityBlock)
+            if (skillsBlock.isNotBlank()) {
+                append("\n\n")
+                append(skillsBlock)
+            }
+            if (memoryBlock.isNotBlank()) {
+                append("\n\n")
+                append(memoryBlock)
+            }
+        }
+
+        return SoulShieldPolicy.applySystemShield(combinedPrompt, shieldEnabled)
+    }
 
     private fun getModel(
-        cache: MutableMap<String, GenerativeModel>,
+        cache: LinkedHashMap<String, GenerativeModel>,
         modelName: String,
         thinkingLevel: ThinkingLevel,
-        persona: AvatarPersona
+        effectiveSystemInstruction: String
     ): GenerativeModel {
-        return cache.getOrPut(persona.id) {
-            Firebase.ai.generativeModel(
+        val cacheKey = "${modelName}_${effectiveSystemInstruction.hashCode()}_${effectiveSystemInstruction.length}"
+        synchronized(cache) {
+            cache[cacheKey]?.let { return it }
+            if (cache.size >= 8) {
+                val eldestKey = cache.keys.firstOrNull()
+                if (eldestKey != null) cache.remove(eldestKey)
+            }
+            val created = Firebase.ai.generativeModel(
                 modelName = modelName,
                 generationConfig = generationConfig {
                     thinkingConfig = thinkingConfig {
@@ -70,9 +154,11 @@ class GeminiSentenceStreamer {
                     }
                 },
                 systemInstruction = content {
-                    text(persona.systemPrompt)
+                    text(effectiveSystemInstruction)
                 }
             )
+            cache[cacheKey] = created
+            return created
         }
     }
 
@@ -93,16 +179,70 @@ class GeminiSentenceStreamer {
 
     /**
      * Streams LLM tokens and yields complete sentences as boundaries arrive so TTS starts early,
-     * with automatic split-timeout failover from gemini-4-hydrogen to gemini-3.5-flash-lite.
+     * injecting Identity, evolved Personality traits, Retained Memories, Active Skills, and Soul Shield.
      */
     fun streamLlmSentences(
         history: List<Content>,
         userText: String,
         persona: AvatarPersona,
+        identity: IdentityProfile,
+        memories: List<RetainedMemory>,
+        skills: List<CustomSkill>,
+        shieldEnabled: Boolean,
+        turnStartMs: Long
+    ): Flow<StreamEvent> {
+        val instruction = buildEffectiveSystemInstruction(
+            persona = persona,
+            identity = identity,
+            memories = memories,
+            skills = skills,
+            shieldEnabled = shieldEnabled
+        )
+        return streamContentTurn(
+            history = history,
+            userContent = content("user") { text(userText) },
+            effectiveSystemInstruction = instruction,
+            turnStartMs = turnStartMs
+        )
+    }
+
+    fun streamLlmSentencesFromAudio(
+        history: List<Content>,
+        audioBytes: ByteArray,
+        mimeType: String,
+        persona: AvatarPersona,
+        identity: IdentityProfile,
+        memories: List<RetainedMemory>,
+        skills: List<CustomSkill>,
+        shieldEnabled: Boolean,
+        turnStartMs: Long
+    ): Flow<StreamEvent> {
+        val instruction = buildEffectiveSystemInstruction(
+            persona = persona,
+            identity = identity,
+            memories = memories,
+            skills = skills,
+            shieldEnabled = shieldEnabled
+        )
+        return streamContentTurn(
+            history = history,
+            userContent = content("user") {
+                inlineData(bytes = audioBytes, mimeType = mimeType)
+                text("Listen carefully to this spoken voice message from the user and respond naturally aloud.")
+            },
+            effectiveSystemInstruction = instruction,
+            turnStartMs = turnStartMs
+        )
+    }
+
+    private fun streamContentTurn(
+        history: List<Content>,
+        userContent: Content,
+        effectiveSystemInstruction: String,
         turnStartMs: Long
     ): Flow<StreamEvent> = flow {
-        val primary = getModel(primaryModels, PRIMARY_MODEL, ThinkingLevel.LOW, persona)
-        val fallback = getModel(fallbackModels, FALLBACK_MODEL, ThinkingLevel.MINIMAL, persona)
+        val primary = getModel(primaryModels, PRIMARY_MODEL, ThinkingLevel.LOW, effectiveSystemInstruction)
+        val fallback = getModel(fallbackModels, FALLBACK_MODEL, ThinkingLevel.MINIMAL, effectiveSystemInstruction)
 
         var emittedAnySentence = false
 
@@ -113,7 +253,7 @@ class GeminiSentenceStreamer {
             val fullAccumulated = StringBuilder()
             var seenFirstToken = false
 
-            chat.sendMessageStream(userText).collect { chunk ->
+            chat.sendMessageStream(userContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     if (!seenFirstToken) {
@@ -124,7 +264,6 @@ class GeminiSentenceStreamer {
                     fullAccumulated.append(delta)
                     emit(StreamEvent.PartialText(fullAccumulated.toString()))
 
-                    // Yield complete sentences as punctuation + whitespace/end arrives
                     var match = SENTENCE_BOUNDARY_REGEX.find(sentenceBuffer)
                     while (match != null) {
                         val endIdx = match.range.last + 1

@@ -11,6 +11,7 @@ import java.util.Locale
 class VoiceInputManager(
     private val context: Context,
     private val onListeningChanged: (Boolean) -> Unit,
+    private val onRmsLevel: (Float) -> Unit,
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
     private val onError: (String) -> Unit
@@ -36,7 +37,10 @@ class VoiceInputManager(
 
             override fun onBeginningOfSpeech() = Unit
 
-            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onRmsChanged(rmsdB: Float) {
+                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                onRmsLevel(normalized)
+            }
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 

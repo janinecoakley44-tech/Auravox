@@ -2,8 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +43,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.PipelineEventLog
 import com.example.model.PipelineTelemetry
+import com.example.model.VoiceOption
 import com.example.ui.theme.AmberThink
+import com.example.ui.theme.CyanDeep
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldReady
 import com.example.ui.theme.StudioObsidian
@@ -56,8 +63,13 @@ fun PipelineInspectorSheet(
     eventLogs: List<PipelineEventLog>,
     speechRate: Float,
     isMuted: Boolean,
+    soulShieldEnabled: Boolean,
+    availableVoices: List<VoiceOption>,
+    selectedVoiceName: String,
+    onSelectVoice: (String) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
     onToggleMute: () -> Unit,
+    onToggleSoulShield: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -86,9 +98,8 @@ fun PipelineInspectorSheet(
                 color = TextSecondary
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Latency metrics grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -119,24 +130,63 @@ fun PipelineInspectorSheet(
                 MetricChip(
                     label = "MODEL",
                     value = telemetry.activeModel,
-                    modifier = Modifier.weight(1.6f)
+                    modifier = Modifier.weight(1.5f)
                 )
                 MetricChip(
-                    label = "CHUNKS",
-                    value = "${telemetry.totalChunksSent} (${telemetry.queuedSentences} q)",
+                    label = "SHIELD",
+                    value = "${telemetry.shieldStatus} (${telemetry.shieldVerifiedTurns})",
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Voice synthesis controls
+            // Coded Soul Shield + Voice Synthesis Controls
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = StudioSurfaceElevated,
                 border = BorderStroke(1.dp, StudioOutline)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = "Coded Soul Shield",
+                                tint = EmeraldReady
+                            )
+                            Column {
+                                Text(
+                                    text = "Coded Soul Shield",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "Grounded AI identity & safety boundary",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = soulShieldEnabled,
+                            onCheckedChange = { onToggleSoulShield() },
+                            modifier = Modifier.testTag("sheet_shield_switch")
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = StudioOutline.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -156,7 +206,7 @@ fun PipelineInspectorSheet(
                                 tint = CyanPulse
                             )
                             Text(
-                                text = "Voice Audio Output",
+                                text = "Voice Audio ($selectedVoiceName)",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
@@ -165,6 +215,36 @@ fun PipelineInspectorSheet(
                             onCheckedChange = { onToggleMute() },
                             modifier = Modifier.testTag("sheet_mute_switch")
                         )
+                    }
+
+                    if (availableVoices.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            availableVoices.forEach { voice ->
+                                val selected = voice.displayName == selectedVoiceName
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectVoice(voice.id) },
+                                    label = {
+                                        Text(
+                                            text = "${voice.displayName} · ${voice.qualityLabel}",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = StudioObsidian,
+                                        labelColor = TextSecondary,
+                                        selectedContainerColor = CyanDeep,
+                                        selectedLabelColor = CyanGlow
+                                    )
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -197,7 +277,7 @@ fun PipelineInspectorSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = "AVATAR TRANSPORT STREAM (JSON)",
                 style = MaterialTheme.typography.labelMedium,
@@ -208,7 +288,7 @@ fun PipelineInspectorSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp)
+                    .height(190.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(StudioObsidian)
                     .padding(10.dp),
@@ -217,6 +297,7 @@ fun PipelineInspectorSheet(
                 items(eventLogs, key = { it.id }) { log ->
                     val badgeColor = when (log.eventType) {
                         "speech_chunk" -> CyanPulse
+                        "soul_shield" -> EmeraldReady
                         "state" -> if ("thinking" in log.jsonPayload) AmberThink else EmeraldReady
                         else -> VioletAura
                     }

@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Application
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,8 +43,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
@@ -84,13 +89,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.audio.VoiceInputManager
+import com.example.data.CompanionMode
 import com.example.model.AvatarPersona
 import com.example.model.AvatarPersonas
 import com.example.model.AvatarState
 import com.example.model.ChatMessage
-import com.example.model.LiveVisemeState
 import com.example.model.PipelineTelemetry
 import com.example.ui.components.DigitalHumanStage
+import com.example.ui.components.IdentityMemorySkillsSheet
+import com.example.ui.components.PhotoAvatarSheet
 import com.example.ui.components.PipelineInspectorSheet
 import com.example.ui.theme.CyanDeep
 import com.example.ui.theme.CyanGlow
@@ -106,25 +113,49 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAura
 
 private val STARTER_PROMPTS = listOf(
-    "Introduce yourself and how your lip-sync works.",
-    "Explain low-latency sentence streaming in 3 crisp sentences.",
-    "Give me a 30-second morning focus briefing."
+    "Introduce yourself and mirror my communication style.",
+    "Remember that I prefer crisp, actionable engineering briefs.",
+    "What skills and memories do you have active right now?"
 )
+
+private enum class PendingMicAction {
+    DICTATE,
+    RECORD_VOICE_NOTE
+}
 
 @Composable
 fun DigitalHumanScreen(
-    viewModel: DigitalHumanViewModel = viewModel()
+    currentUserId: String,
+    userEmail: String?,
+    onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val application = context.applicationContext as Application
+    val viewModel: DigitalHumanViewModel = viewModel(
+        key = currentUserId,
+        factory = DigitalHumanViewModel.provideFactory(application, currentUserId)
+    )
+
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveViseme by viewModel.liveViseme.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
+    val selectedVoiceName by viewModel.selectedVoiceName.collectAsStateWithLifecycle()
+    val recorderRms by viewModel.recorderRms.collectAsStateWithLifecycle()
+    val recorderElapsedSec by viewModel.recorderElapsedSec.collectAsStateWithLifecycle()
+    val dictationRms by viewModel.dictationRms.collectAsStateWithLifecycle()
+
+    val micLevel = if (uiState.isRecordingVoiceNote) recorderRms else dictationRms
 
     var showPipelineSheet by remember { mutableStateOf(false) }
+    var showPhotoSheet by remember { mutableStateOf(false) }
+    var showStudioSheet by remember { mutableStateOf(false) }
+    var pendingMicAction by remember { mutableStateOf<PendingMicAction?>(null) }
 
     val voiceManager = remember(context) {
         VoiceInputManager(
             context = context,
             onListeningChanged = { viewModel.onVoiceListeningChanged(it) },
+            onRmsLevel = { viewModel.onVoiceRmsLevel(it) },
             onPartialResult = { viewModel.onVoicePartial(it) },
             onFinalResult = { viewModel.onVoiceFinal(it) },
             onError = { viewModel.onVoiceError(it) }
@@ -139,8 +170,19 @@ fun DigitalHumanScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val action = pendingMicAction
+        pendingMicAction = null
         if (granted) {
-            voiceManager.startListening()
+            when (action) {
+                PendingMicAction.RECORD_VOICE_NOTE -> {
+                    voiceManager.stopListening()
+                    viewModel.startVoiceNoteRecording()
+                }
+                PendingMicAction.DICTATE, null -> {
+                    viewModel.stopCurrentTurn()
+                    voiceManager.startListening()
+                }
+            }
         } else {
             viewModel.onVoiceError(micPermissionDeniedMsg)
         }
@@ -158,9 +200,30 @@ fun DigitalHumanScreen(
                 viewModel.stopCurrentTurn()
                 voiceManager.startListening()
             } else {
+                pendingMicAction = PendingMicAction.DICTATE
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
+    }
+
+    val handleRecordVoiceNote = {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            voiceManager.stopListening()
+            viewModel.startVoiceNoteRecording()
+        } else {
+            pendingMicAction = PendingMicAction.RECORD_VOICE_NOTE
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val personaModeLabel = if (CompanionMode.safeValueOf(uiState.identity.companionMode) == CompanionMode.DIGITAL_TWIN) {
+        "Self-Mirror · ${uiState.selectedPersona.name}"
+    } else {
+        uiState.selectedPersona.name
     }
 
     Box(
@@ -168,7 +231,6 @@ fun DigitalHumanScreen(
             .fillMaxSize()
             .background(StudioObsidian)
     ) {
-        // Atmospheric generated studio backdrop with subtle vignette
         Image(
             painter = painterResource(id = R.drawable.img_studio_backdrop_1796998523556),
             contentDescription = null,
@@ -205,9 +267,14 @@ fun DigitalHumanScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 StudioTopBar(
+                    avatarName = uiState.appearance.displayName,
+                    evolutionCount = uiState.identity.evolutionCount,
+                    memoryCount = uiState.memories.size,
+                    activeSkillCount = uiState.skills.count { it.active },
                     telemetry = uiState.telemetry,
                     isMuted = uiState.isMuted,
                     hasMessages = uiState.messages.isNotEmpty(),
+                    onOpenStudio = { showStudioSheet = true },
                     onToggleMute = { viewModel.toggleMute() },
                     onOpenPipeline = { showPipelineSheet = true },
                     onClearSession = { viewModel.clearConversation() }
@@ -216,7 +283,6 @@ fun DigitalHumanScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 if (isWideLayout) {
-                    // Canonical Supporting-Pane layout for tablets / foldables / landscape
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -232,7 +298,15 @@ fun DigitalHumanScreen(
                             DigitalHumanStage(
                                 avatarState = uiState.avatarState,
                                 liveViseme = liveViseme,
-                                personaName = uiState.selectedPersona.name,
+                                appearance = uiState.appearance,
+                                personaLabel = personaModeLabel,
+                                soulShieldEnabled = uiState.soulShieldEnabled,
+                                sourcePhotoBitmap = uiState.sourcePhotoBitmap,
+                                studioPortraitBitmap = uiState.studioPortraitBitmap,
+                                useStudioPortrait = uiState.useStudioPortrait,
+                                micLevel = micLevel,
+                                onOpenPhotoGenerator = { showPhotoSheet = true },
+                                onToggleSoulShield = { viewModel.toggleSoulShield() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -253,8 +327,13 @@ fun DigitalHumanScreen(
                                 errorMessage = uiState.errorMessage,
                                 onDismiss = { viewModel.dismissError() }
                             )
+                            GrowthBanner(
+                                growthNote = uiState.latestGrowthNote,
+                                onDismiss = { viewModel.dismissGrowthNote() }
+                            )
                             TranscriptSection(
                                 messages = uiState.messages,
+                                assistantLabel = uiState.appearance.displayName.uppercase(),
                                 onSelectStarter = { viewModel.submitUserTurn(it) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -262,19 +341,32 @@ fun DigitalHumanScreen(
                                 draftInput = uiState.draftInput,
                                 avatarState = uiState.avatarState,
                                 isListening = uiState.isListening,
+                                isRecordingVoiceNote = uiState.isRecordingVoiceNote,
+                                recorderRms = recorderRms,
+                                recorderElapsedSec = recorderElapsedSec,
                                 onDraftChange = { viewModel.updateDraftInput(it) },
                                 onSend = { viewModel.submitUserTurn() },
                                 onStop = { viewModel.stopCurrentTurn() },
-                                onMicTap = handleMicTap
+                                onMicTap = handleMicTap,
+                                onStartVoiceNote = handleRecordVoiceNote,
+                                onCancelVoiceNote = { viewModel.cancelVoiceNoteRecording() },
+                                onSendVoiceNote = { viewModel.stopAndSendVoiceNoteRecording() }
                             )
                         }
                     }
                 } else {
-                    // Handheld vertical portrait layout
                     DigitalHumanStage(
                         avatarState = uiState.avatarState,
                         liveViseme = liveViseme,
-                        personaName = uiState.selectedPersona.name,
+                        appearance = uiState.appearance,
+                        personaLabel = personaModeLabel,
+                        soulShieldEnabled = uiState.soulShieldEnabled,
+                        sourcePhotoBitmap = uiState.sourcePhotoBitmap,
+                        studioPortraitBitmap = uiState.studioPortraitBitmap,
+                        useStudioPortrait = uiState.useStudioPortrait,
+                        micLevel = micLevel,
+                        onOpenPhotoGenerator = { showPhotoSheet = true },
+                        onToggleSoulShield = { viewModel.toggleSoulShield() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 200.dp, max = 264.dp)
@@ -293,9 +385,14 @@ fun DigitalHumanScreen(
                         errorMessage = uiState.errorMessage,
                         onDismiss = { viewModel.dismissError() }
                     )
+                    GrowthBanner(
+                        growthNote = uiState.latestGrowthNote,
+                        onDismiss = { viewModel.dismissGrowthNote() }
+                    )
 
                     TranscriptSection(
                         messages = uiState.messages,
+                        assistantLabel = uiState.appearance.displayName.uppercase(),
                         onSelectStarter = { viewModel.submitUserTurn(it) },
                         modifier = Modifier.weight(1f)
                     )
@@ -306,10 +403,16 @@ fun DigitalHumanScreen(
                         draftInput = uiState.draftInput,
                         avatarState = uiState.avatarState,
                         isListening = uiState.isListening,
+                        isRecordingVoiceNote = uiState.isRecordingVoiceNote,
+                        recorderRms = recorderRms,
+                        recorderElapsedSec = recorderElapsedSec,
                         onDraftChange = { viewModel.updateDraftInput(it) },
                         onSend = { viewModel.submitUserTurn() },
                         onStop = { viewModel.stopCurrentTurn() },
-                        onMicTap = handleMicTap
+                        onMicTap = handleMicTap,
+                        onStartVoiceNote = handleRecordVoiceNote,
+                        onCancelVoiceNote = { viewModel.cancelVoiceNoteRecording() },
+                        onSendVoiceNote = { viewModel.stopAndSendVoiceNoteRecording() }
                     )
                 }
             }
@@ -322,18 +425,66 @@ fun DigitalHumanScreen(
             eventLogs = uiState.eventLogs,
             speechRate = uiState.speechRate,
             isMuted = uiState.isMuted,
+            soulShieldEnabled = uiState.soulShieldEnabled,
+            availableVoices = availableVoices,
+            selectedVoiceName = selectedVoiceName,
+            onSelectVoice = { viewModel.selectVoice(it) },
             onSpeechRateChange = { viewModel.updateSpeechRate(it) },
             onToggleMute = { viewModel.toggleMute() },
+            onToggleSoulShield = { viewModel.toggleSoulShield() },
             onDismiss = { showPipelineSheet = false }
+        )
+    }
+
+    if (showPhotoSheet) {
+        PhotoAvatarSheet(
+            appearance = uiState.appearance,
+            sourcePhotoBitmap = uiState.sourcePhotoBitmap,
+            studioPortraitBitmap = uiState.studioPortraitBitmap,
+            useStudioPortrait = uiState.useStudioPortrait,
+            photoGenState = uiState.photoGenState,
+            onPhotoUriPicked = { viewModel.onPhotoPicked(it) },
+            onGenerateStudioPortrait = { viewModel.generateAiStudioPortraitFromCurrentPhoto() },
+            onToggleStudioPortrait = { viewModel.toggleStudioPortraitDisplay(it) },
+            onResetToDefault = { viewModel.resetAvatarToDefault() },
+            onDismiss = {
+                viewModel.dismissPhotoError()
+                showPhotoSheet = false
+            }
+        )
+    }
+
+    if (showStudioSheet) {
+        IdentityMemorySkillsSheet(
+            identity = uiState.identity,
+            memories = uiState.memories,
+            skills = uiState.skills,
+            userEmail = userEmail,
+            onSaveIdentity = { viewModel.saveIdentity(it) },
+            onAddMemory = { fact, cat -> viewModel.trainMemory(fact, cat) },
+            onDeleteMemory = { viewModel.deleteMemory(it) },
+            onAddSkill = { title, inst, cat -> viewModel.addSkill(title, inst, cat) },
+            onToggleSkill = { id, active -> viewModel.toggleSkill(id, active) },
+            onDeleteSkill = { viewModel.deleteSkill(it) },
+            onSignOut = {
+                showStudioSheet = false
+                onSignOut()
+            },
+            onDismiss = { showStudioSheet = false }
         )
     }
 }
 
 @Composable
 private fun StudioTopBar(
+    avatarName: String,
+    evolutionCount: Long,
+    memoryCount: Int,
+    activeSkillCount: Int,
     telemetry: PipelineTelemetry,
     isMuted: Boolean,
     hasMessages: Boolean,
+    onOpenStudio: () -> Unit,
     onToggleMute: () -> Unit,
     onOpenPipeline: () -> Unit,
     onClearSession: () -> Unit
@@ -345,13 +496,15 @@ private fun StudioTopBar(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = stringResource(R.string.app_name),
+                text = avatarName.ifBlank { stringResource(R.string.app_name) },
                 style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = telemetry.ttfaMs?.let { "TTFA ${it}ms · ${telemetry.activeModel}" }
-                    ?: "Real-Time Digital Human Studio",
+                text = telemetry.ttfaMs?.let { "TTFA ${it}ms · Evo #$evolutionCount · $memoryCount mem" }
+                    ?: "Evo #$evolutionCount · $memoryCount mem · $activeSkillCount skills",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
                 maxLines = 1,
@@ -364,6 +517,34 @@ private fun StudioTopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Surface(
+                onClick = onOpenStudio,
+                shape = RoundedCornerShape(999.dp),
+                color = StudioSurfaceElevated,
+                border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("studio_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Psychology,
+                        contentDescription = "Open Companion Identity, Memory and Skills Studio",
+                        tint = VioletAura,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Studio",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Surface(
                 onClick = onOpenPipeline,
                 shape = RoundedCornerShape(999.dp),
                 color = StudioSurfaceElevated,
@@ -372,21 +553,15 @@ private fun StudioTopBar(
                     .minimumInteractiveComponentSize()
                     .testTag("pipeline_button")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Hub,
                         contentDescription = stringResource(R.string.cd_pipeline_inspector),
                         tint = CyanPulse,
                         modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Pipeline",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CyanGlow
                     )
                 }
             }
@@ -509,8 +684,57 @@ private fun ErrorBanner(
 }
 
 @Composable
+private fun GrowthBanner(
+    growthNote: String?,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(visible = !growthNote.isNullOrBlank()) {
+        if (!growthNote.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = StudioSurfaceElevated,
+                border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.6f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = VioletAura,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Self-Evolved: $growthNote",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Dismiss growth update",
+                            tint = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TranscriptSection(
     messages: List<ChatMessage>,
+    assistantLabel: String,
     onSelectStarter: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -585,14 +809,17 @@ private fun TranscriptSection(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
-                MessageBubble(message = msg)
+                MessageBubble(message = msg, assistantLabel = assistantLabel)
             }
         }
     }
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage) {
+private fun MessageBubble(
+    message: ChatMessage,
+    assistantLabel: String
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
@@ -613,7 +840,7 @@ private fun MessageBubble(message: ChatMessage) {
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(
-                    text = if (message.isUser) "YOU" else "AURA",
+                    text = if (message.isUser) "YOU" else assistantLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (message.isUser) CyanGlow else VioletAura
                 )
@@ -633,10 +860,16 @@ private fun PromptInputBar(
     draftInput: String,
     avatarState: AvatarState,
     isListening: Boolean,
+    isRecordingVoiceNote: Boolean,
+    recorderRms: Float,
+    recorderElapsedSec: Int,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onMicTap: () -> Unit
+    onMicTap: () -> Unit,
+    onStartVoiceNote: () -> Unit,
+    onCancelVoiceNote: () -> Unit,
+    onSendVoiceNote: () -> Unit
 ) {
     val isBusy = avatarState == AvatarState.THINKING || avatarState == AvatarState.SPEAKING
 
@@ -646,100 +879,72 @@ private fun PromptInputBar(
         color = StudioSurface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isListening) EmeraldReady.copy(alpha = 0.7f) else StudioOutline
+            color = when {
+                isRecordingVoiceNote -> RoseError.copy(alpha = 0.8f)
+                isListening -> EmeraldReady.copy(alpha = 0.7f)
+                else -> StudioOutline
+            }
         )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IconButton(
-                onClick = onMicTap,
+        if (isRecordingVoiceNote) {
+            Row(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(
-                        if (isListening) EmeraldReady.copy(alpha = 0.2f) else Color.Transparent
-                    )
-                    .testTag("mic_button")
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Mic,
-                    contentDescription = if (isListening) {
-                        stringResource(R.string.cd_mic_stop)
-                    } else {
-                        stringResource(R.string.cd_mic_input)
-                    },
-                    tint = if (isListening) EmeraldReady else TextSecondary
-                )
-            }
-
-            OutlinedTextField(
-                value = draftInput,
-                onValueChange = onDraftChange,
-                placeholder = {
-                    Text(
-                        text = if (isListening) {
-                            stringResource(R.string.listening_prompt)
-                        } else {
-                            stringResource(R.string.hint_prompt)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                },
-                singleLine = false,
-                maxLines = 3,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(
-                    onSend = { if (draftInput.isNotBlank()) onSend() }
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    cursorColor = CyanPulse
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("prompt_input")
-            )
-
-            if (isBusy) {
-                Surface(
-                    onClick = onStop,
-                    shape = CircleShape,
-                    color = RoseDeep,
-                    border = BorderStroke(1.dp, RoseError),
+                IconButton(
+                    onClick = onCancelVoiceNote,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("stop_button")
+                        .testTag("cancel_voice_note_button")
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Cancel voice note",
+                        tint = RoseError
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(RoseError)
+                )
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Recording Voice Message · ${recorderElapsedSec}s",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Box(
-                        modifier = Modifier.size(48.dp),
-                        contentAlignment = Alignment.Center
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(StudioSurfaceElevated)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = stringResource(R.string.cd_stop_turn),
-                            tint = RoseError
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(recorderRms.coerceIn(0.08f, 1f))
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(RoseError)
                         )
                     }
                 }
-            } else {
-                val canSend = draftInput.isNotBlank()
+
                 Surface(
-                    onClick = { if (canSend) onSend() },
-                    enabled = canSend,
+                    onClick = onSendVoiceNote,
                     shape = CircleShape,
-                    color = if (canSend) CyanPulse else StudioSurfaceElevated,
+                    color = CyanPulse,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("send_button")
+                        .testTag("send_voice_note_button")
                 ) {
                     Box(
                         modifier = Modifier.size(48.dp),
@@ -747,9 +952,130 @@ private fun PromptInputBar(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = stringResource(R.string.cd_send_message),
-                            tint = if (canSend) StudioObsidian else TextSecondary
+                            contentDescription = "Send recorded voice note",
+                            tint = StudioObsidian
                         )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(
+                    onClick = onMicTap,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(
+                            if (isListening) EmeraldReady.copy(alpha = 0.2f) else Color.Transparent
+                        )
+                        .testTag("mic_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = if (isListening) {
+                            stringResource(R.string.cd_mic_stop)
+                        } else {
+                            stringResource(R.string.cd_mic_input)
+                        },
+                        tint = if (isListening) EmeraldReady else TextSecondary
+                    )
+                }
+
+                IconButton(
+                    onClick = onStartVoiceNote,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("record_voice_note_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FiberManualRecord,
+                        contentDescription = "Record audio voice note",
+                        tint = if (isBusy) TextSecondary.copy(alpha = 0.4f) else RoseError.copy(alpha = 0.85f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = draftInput,
+                    onValueChange = onDraftChange,
+                    placeholder = {
+                        Text(
+                            text = if (isListening) {
+                                stringResource(R.string.listening_prompt)
+                            } else {
+                                stringResource(R.string.hint_prompt)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    },
+                    singleLine = false,
+                    maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = { if (draftInput.isNotBlank()) onSend() }
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = CyanPulse
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("prompt_input")
+                )
+
+                if (isBusy) {
+                    Surface(
+                        onClick = onStop,
+                        shape = CircleShape,
+                        color = RoseDeep,
+                        border = BorderStroke(1.dp, RoseError),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("stop_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = stringResource(R.string.cd_stop_turn),
+                                tint = RoseError
+                            )
+                        }
+                    }
+                } else {
+                    val canSend = draftInput.isNotBlank()
+                    Surface(
+                        onClick = { if (canSend) onSend() },
+                        enabled = canSend,
+                        shape = CircleShape,
+                        color = if (canSend) CyanPulse else StudioSurfaceElevated,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("send_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = stringResource(R.string.cd_send_message),
+                                tint = if (canSend) StudioObsidian else TextSecondary
+                            )
+                        }
                     }
                 }
             }

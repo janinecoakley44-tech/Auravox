@@ -1,0 +1,775 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.CompanionMode
+import com.example.data.CustomSkill
+import com.example.data.IdentityProfile
+import com.example.data.MemoryCategory
+import com.example.data.MemorySource
+import com.example.data.RetainedMemory
+import com.example.data.SkillCategory
+import com.example.ui.theme.CyanDeep
+import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.EmeraldReady
+import com.example.ui.theme.RoseError
+import com.example.ui.theme.StudioObsidian
+import com.example.ui.theme.StudioOutline
+import com.example.ui.theme.StudioSurface
+import com.example.ui.theme.StudioSurfaceElevated
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletAura
+import kotlin.math.roundToInt
+
+private val STYLE_PRESETS = listOf(
+    "Warm & Direct",
+    "Reflective Self-Mirror",
+    "Crisp Executive",
+    "Playful & Curious",
+    "Calm Mentor"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IdentityMemorySkillsSheet(
+    identity: IdentityProfile,
+    memories: List<RetainedMemory>,
+    skills: List<CustomSkill>,
+    userEmail: String?,
+    onSaveIdentity: (IdentityProfile) -> Unit,
+    onAddMemory: (String, MemoryCategory) -> Unit,
+    onDeleteMemory: (String) -> Unit,
+    onAddSkill: (String, String, SkillCategory) -> Unit,
+    onToggleSkill: (String, Boolean) -> Unit,
+    onDeleteSkill: (String) -> Unit,
+    onSignOut: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    val growthTier = remember(identity.evolutionCount, memories.size, skills.size) {
+        val score = identity.evolutionCount + memories.size + skills.count { it.active } * 2
+        when {
+            score >= 25 -> "Transcendent Mirror · Stage IV"
+            score >= 12 -> "Adaptive Resonance · Stage III"
+            score >= 4 -> "Emerging Twin · Stage II"
+            else -> "Awakening Seed · Stage I"
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioSurface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Companion & Self-Mirror Studio",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(
+                        text = "$growthTier · ${identity.evolutionCount} evolutions",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VioletAura
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = StudioSurfaceElevated,
+                contentColor = CyanPulse,
+                modifier = Modifier.clip(RoundedCornerShape(14.dp))
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Identity") },
+                    icon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("studio_tab_identity")
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Memory (${memories.size})") },
+                    icon = { Icon(Icons.Default.Memory, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("studio_tab_memory")
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Skills (${skills.count { it.active }})") },
+                    icon = { Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("studio_tab_skills")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            when (selectedTab) {
+                0 -> IdentityTabContent(
+                    identity = identity,
+                    userEmail = userEmail,
+                    onSaveIdentity = onSaveIdentity,
+                    onSignOut = onSignOut
+                )
+                1 -> MemoryTabContent(
+                    memories = memories,
+                    onAddMemory = onAddMemory,
+                    onDeleteMemory = onDeleteMemory
+                )
+                else -> SkillsTabContent(
+                    skills = skills,
+                    onAddSkill = onAddSkill,
+                    onToggleSkill = onToggleSkill,
+                    onDeleteSkill = onDeleteSkill
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IdentityTabContent(
+    identity: IdentityProfile,
+    userEmail: String?,
+    onSaveIdentity: (IdentityProfile) -> Unit,
+    onSignOut: () -> Unit
+) {
+    var companionMode by remember(identity.companionMode) {
+        mutableStateOf(CompanionMode.safeValueOf(identity.companionMode))
+    }
+    var avatarName by remember(identity.avatarName) { mutableStateOf(identity.avatarName) }
+    var identityBio by remember(identity.identityBio) { mutableStateOf(identity.identityBio) }
+    var commStyle by remember(identity.communicationStyle) { mutableStateOf(identity.communicationStyle) }
+    var warmth by remember(identity.warmthLevel) { mutableIntStateOf(identity.warmthLevel) }
+    var curiosity by remember(identity.curiosityLevel) { mutableIntStateOf(identity.curiosityLevel) }
+    var directness by remember(identity.directnessLevel) { mutableIntStateOf(identity.directnessLevel) }
+    var humor by remember(identity.humorLevel) { mutableIntStateOf(identity.humorLevel) }
+    var autoEvolve by remember(identity.autoEvolveMemory) { mutableStateOf(identity.autoEvolveMemory) }
+    var savedToast by remember { mutableStateOf(false) }
+
+    LaunchedEffect(savedToast) {
+        if (savedToast) {
+            kotlinx.coroutines.delay(1800)
+            savedToast = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 460.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "IDENTITY ADAPTATION MODE",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CompanionMode.entries.forEach { mode ->
+                val selected = companionMode == mode
+                FilterChip(
+                    selected = selected,
+                    onClick = { companionMode = mode },
+                    label = {
+                        Text(
+                            text = if (mode == CompanionMode.DIGITAL_TWIN) "Digital You · Mirror" else mode.label,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = StudioSurfaceElevated,
+                        labelColor = TextSecondary,
+                        selectedContainerColor = CyanDeep,
+                        selectedLabelColor = CyanGlow
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("mode_chip_${mode.name.lowercase()}")
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = avatarName,
+            onValueChange = { avatarName = it.take(30) },
+            label = { Text("Companion / Digital You Name") },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanPulse,
+                unfocusedBorderColor = StudioOutline
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("identity_name_input")
+        )
+
+        OutlinedTextField(
+            value = identityBio,
+            onValueChange = { identityBio = it.take(300) },
+            label = { Text("Identity Mirror & Worldview Bio") },
+            maxLines = 3,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanPulse,
+                unfocusedBorderColor = StudioOutline
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("identity_bio_input")
+        )
+
+        Text(
+            text = "COMMUNICATION CADENCE",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            STYLE_PRESETS.forEach { preset ->
+                FilterChip(
+                    selected = commStyle == preset,
+                    onClick = { commStyle = preset },
+                    label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = StudioSurfaceElevated,
+                        labelColor = TextSecondary,
+                        selectedContainerColor = CyanDeep,
+                        selectedLabelColor = CyanGlow
+                    )
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = StudioSurfaceElevated,
+            border = BorderStroke(1.dp, StudioOutline)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "EVOLVING PERSONALITY WEIGHTS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VioletAura
+                )
+                TraitSlider("Warmth", warmth) { warmth = it }
+                TraitSlider("Curiosity", curiosity) { curiosity = it }
+                TraitSlider("Directness", directness) { directness = it }
+                TraitSlider("Humor", humor) { humor = it }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Self-Evolving Memory & Traits",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Automatically retains insights & nudges personality after each turn",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = autoEvolve,
+                        onCheckedChange = { autoEvolve = it },
+                        modifier = Modifier.testTag("auto_evolve_switch")
+                    )
+                }
+            }
+        }
+
+        Button(
+            onClick = {
+                onSaveIdentity(
+                    identity.copy(
+                        companionMode = companionMode.name,
+                        avatarName = avatarName.trim().ifBlank { "Aura" },
+                        identityBio = identityBio.trim(),
+                        communicationStyle = commStyle.trim().ifBlank { "Warm & Direct" },
+                        warmthLevel = warmth,
+                        curiosityLevel = curiosity,
+                        directnessLevel = directness,
+                        humorLevel = humor,
+                        autoEvolveMemory = autoEvolve
+                    )
+                )
+                savedToast = true
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CyanPulse,
+                contentColor = StudioObsidian
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("save_identity_button")
+        ) {
+            Text(
+                text = if (savedToast) "Identity & Personality Saved" else "Save Identity & Personality",
+                style = MaterialTheme.typography.titleSmall
+            )
+        }
+
+        OutlinedButton(
+            onClick = onSignOut,
+            border = BorderStroke(1.dp, StudioOutline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("sign_out_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Logout,
+                contentDescription = null,
+                tint = RoseError,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = userEmail?.let { "Sign out ($it)" } ?: "Sign out",
+                color = RoseError
+            )
+        }
+    }
+}
+
+@Composable
+private fun TraitSlider(
+    label: String,
+    value: Int,
+    onChange: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text("$value / 100", style = MaterialTheme.typography.labelMedium, color = CyanPulse)
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt().coerceIn(0, 100)) },
+            valueRange = 0f..100f,
+            colors = SliderDefaults.colors(
+                thumbColor = CyanPulse,
+                activeTrackColor = CyanPulse
+            )
+        )
+    }
+}
+
+@Composable
+private fun MemoryTabContent(
+    memories: List<RetainedMemory>,
+    onAddMemory: (String, MemoryCategory) -> Unit,
+    onDeleteMemory: (String) -> Unit
+) {
+    var newFact by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Train explicit memories or inspect insights your companion self-evolved from conversations.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        OutlinedTextField(
+            value = newFact,
+            onValueChange = { newFact = it.take(280) },
+            placeholder = { Text("e.g., I'm a product builder who prefers direct morning briefs") },
+            maxLines = 2,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanPulse,
+                unfocusedBorderColor = StudioOutline
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("train_memory_input")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MemoryCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = StudioSurfaceElevated,
+                        labelColor = TextSecondary,
+                        selectedContainerColor = CyanDeep,
+                        selectedLabelColor = CyanGlow
+                    )
+                )
+            }
+        }
+
+        Button(
+            onClick = {
+                val trimmed = newFact.trim()
+                if (trimmed.isNotEmpty()) {
+                    onAddMemory(trimmed, selectedCategory)
+                    newFact = ""
+                }
+            },
+            enabled = newFact.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CyanPulse,
+                contentColor = StudioObsidian
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("add_memory_button")
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Train Memory")
+        }
+
+        if (memories.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No retained memories yet. Train one above or chat to self-evolve.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(memories, key = { it.id }) { mem ->
+                    val isEvolved = MemorySource.safeValueOf(mem.source) == MemorySource.EVOLVED
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = StudioSurfaceElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isEvolved) VioletAura.copy(alpha = 0.5f) else StudioOutline
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isEvolved) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = VioletAura,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${MemoryCategory.safeValueOf(mem.category).label.uppercase()} · ${MemorySource.safeValueOf(mem.source).label.uppercase()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isEvolved) VioletAura else CyanPulse,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = mem.fact,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteMemory(mem.id) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Delete memory",
+                                    tint = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkillsTabContent(
+    skills: List<CustomSkill>,
+    onAddSkill: (String, String, SkillCategory) -> Unit,
+    onToggleSkill: (String, Boolean) -> Unit,
+    onDeleteSkill: (String) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var instruction by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(SkillCategory.PRODUCTIVITY) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Equip modular skills to extend what your Digital You or Companion can do.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it.take(60) },
+            placeholder = { Text("Skill name (e.g., Socratic Decision Coach)") },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanPulse,
+                unfocusedBorderColor = StudioOutline
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("skill_title_input")
+        )
+
+        OutlinedTextField(
+            value = instruction,
+            onValueChange = { instruction = it.take(400) },
+            placeholder = { Text("Instruction (e.g., Challenge assumptions gently with 1 sharp follow-up question)") },
+            maxLines = 2,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanPulse,
+                unfocusedBorderColor = StudioOutline
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("skill_instruction_input")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SkillCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = category == cat,
+                    onClick = { category = cat },
+                    label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = StudioSurfaceElevated,
+                        labelColor = TextSecondary,
+                        selectedContainerColor = CyanDeep,
+                        selectedLabelColor = CyanGlow
+                    )
+                )
+            }
+        }
+
+        Button(
+            onClick = {
+                val safeTitle = title.trim()
+                val safeInst = instruction.trim()
+                if (safeTitle.isNotEmpty() && safeInst.isNotEmpty()) {
+                    onAddSkill(safeTitle, safeInst, category)
+                    title = ""
+                    instruction = ""
+                }
+            },
+            enabled = title.isNotBlank() && instruction.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CyanPulse,
+                contentColor = StudioObsidian
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("add_skill_button")
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Add Custom Skill")
+        }
+
+        if (skills.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No custom skills added yet. Create one above to equip it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 230.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(skills, key = { it.id }) { skill ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = StudioSurfaceElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            if (skill.active) EmeraldReady.copy(alpha = 0.55f) else StudioOutline
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${skill.title} · ${SkillCategory.safeValueOf(skill.category).label}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (skill.active) EmeraldReady else TextSecondary
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = skill.instruction,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = skill.active,
+                                onCheckedChange = { onToggleSkill(skill.id, it) }
+                            )
+                            IconButton(
+                                onClick = { onDeleteSkill(skill.id) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Delete skill",
+                                    tint = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
