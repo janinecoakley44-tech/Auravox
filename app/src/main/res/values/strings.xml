@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">AuraVox</string>
+    <string name="cd_avatar_stage">Animated digital human avatar Aura</string>
+    <string name="cd_send_message">Send message</string>
+    <string name="cd_stop_turn">Stop speaking</string>
+    <string name="cd_mic_input">Speak with microphone</string>
+    <string name="cd_mic_stop">Stop listening</string>
+    <string name="cd_pipeline_inspector">Open live pipeline telemetry</string>
+    <string name="cd_persona_selector">Select avatar persona</string>
+    <string name="cd_toggle_mute">Toggle avatar voice</string>
+    <string name="cd_clear_session">Clear conversation</string>
+    <string name="hint_prompt">Ask Aura anything…</string>
+    <string name="listening_prompt">Listening… speak naturally</string>
+    <string name="state_idle">IDLE</string>
+    <string name="state_thinking">THINKING</string>
+    <string name="state_speaking">SPEAKING</string>
+    <string name="state_listening">LISTENING</string>
+    <string name="pipeline_sheet_title">Live Avatar Pipeline</string>
+    <string name="pipeline_sheet_subtitle">Streaming sentence chunker, TTS audio &amp; viseme frames</string>
+    <string name="empty_conversation_title">Meet Aura</string>
+    <string name="empty_conversation_body">Streaming Gemini turns split at sentence boundaries for sub-second speech and real-time viseme lip-sync.</string>
+    <string name="error_mic_permission">Microphone permission is needed for voice input. You can still type below.</string>
+    <string name="error_speech_unavailable">On-device speech recognition is unavailable on this device.</string>
+</resources>

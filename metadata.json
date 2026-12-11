@@ -1,0 +1,6 @@
+{
+  "name": "AuraVox",
+  "description": "Real-time conversational digital human avatar with streaming Gemini sentence chunking, speech synthesis, and viseme lip-sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
