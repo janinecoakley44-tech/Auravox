@@ -42,41 +42,43 @@ data class EvolutionDelta(
 }
 
 /**
- * Self-evolving memory retention & personality development engine.
- * After each conversation turn, distills durable insights about the user/twin and subtle
- * personality trait adaptations using Gemini structured JSON output.
+ * Steady, anti-looping, continuous self-evolving memory & personality engine.
+ * Evolution is never finished: each non-duplicate turn advances insight smoothly while
+ * AntiLoopGuard blocks circular or redundant updates.
  */
 class MemoryEvolutionEngine {
+
+    private var lastProcessedTurnNorm: String = ""
 
     private val evolutionSchema = Schema.obj(
         properties = mapOf(
             "shouldStoreMemory" to Schema.boolean(
-                description = "True only if the turn revealed a durable preference, goal, habit, trait, or context worth remembering across sessions."
+                description = "True only if the turn revealed a genuinely new durable preference, goal, habit, trait, or context worth remembering."
             ),
             "memoryFact" to Schema.string(
-                description = "Concise third-person memory statement (max 220 chars), e.g. 'Prefers concise engineering briefings in the morning.' Empty string if none."
+                description = "Concise honest third-person memory statement (max 220 chars). Empty string if none."
             ),
             "memoryCategory" to Schema.enumeration(
                 values = MemoryCategory.entries.map { it.name },
                 description = "Category of the retained memory."
             ),
             "confidence" to Schema.integer(
-                description = "Confidence score from 50 to 100."
+                description = "Truthful confidence score from 60 to 100."
             ),
             "warmthDelta" to Schema.integer(
-                description = "Small personality adaptation (-3 to +3) for warmth based on user rapport."
+                description = "Steady personality shift (-2 to +2) for warmth."
             ),
             "curiosityDelta" to Schema.integer(
-                description = "Small personality adaptation (-3 to +3) for curiosity based on exploratory topics."
+                description = "Steady personality shift (-2 to +2) for curiosity."
             ),
             "directnessDelta" to Schema.integer(
-                description = "Small personality adaptation (-3 to +3) for directness based on user preference."
+                description = "Steady personality shift (-2 to +2) for directness."
             ),
             "humorDelta" to Schema.integer(
-                description = "Small personality adaptation (-3 to +3) for humor based on conversational tone."
+                description = "Steady personality shift (-2 to +2) for humor."
             ),
             "growthNote" to Schema.string(
-                description = "Short 1-sentence summary of what evolved (max 100 chars), or empty string if unchanged."
+                description = "Honest 1-sentence summary of what evolved (max 100 chars), or empty string if unchanged."
             )
         ),
         optionalProperties = listOf("memoryFact", "growthNote")
@@ -104,14 +106,24 @@ class MemoryEvolutionEngine {
     ): EvolutionDelta? {
         if (userMessage.isBlank() || assistantReply.isBlank()) return null
 
+        // Anti-looping gate: skip repeated identical/near-identical user turns
+        val turnNorm = AntiLoopGuard.normalize(userMessage)
+        if (turnNorm == lastProcessedTurnNorm ||
+            (lastProcessedTurnNorm.isNotBlank() && AntiLoopGuard.tokenSimilarity(turnNorm, lastProcessedTurnNorm) >= 0.88)
+        ) {
+            return null
+        }
+        lastProcessedTurnNorm = turnNorm
+
         val existingList = existingMemories
             .take(15)
             .joinToString("\n") { "- [${it.category}] ${it.fact}" }
             .ifBlank { "(none yet)" }
 
         val prompt = """
-            Analyze this single conversation turn to support self-evolving memory retention and personality growth.
-            Current companion mode: ${identity.companionMode} (Name: ${identity.avatarName})
+            Analyze this conversation turn for steady, continuous self-evolution (growth is ongoing and never finished).
+            Remain 100% truthful: never invent unstated user facts or exaggerate confidence.
+            Current companion mode: ${identity.companionMode} (Name: ${identity.avatarName}, Evolution #${identity.evolutionCount})
             Current personality traits (0-100): warmth=${identity.warmthLevel}, curiosity=${identity.curiosityLevel}, directness=${identity.directnessLevel}, humor=${identity.humorLevel}
 
             Already stored memories (DO NOT duplicate or rephrase these):
@@ -122,9 +134,9 @@ class MemoryEvolutionEngine {
             Assistant: $assistantReply
 
             Rules:
-            - Set shouldStoreMemory=true ONLY if there is a genuinely new, durable user fact, preference, ongoing goal, skill context, or personal trait.
+            - Set shouldStoreMemory=true ONLY if there is a genuinely new, verifiable user preference, goal, trait, or skill context.
             - Keep memoryFact under 220 characters and completely distinct from existing memories.
-            - Keep personality deltas subtle (between -3 and +3, often 0 when no clear shift occurred).
+            - Keep personality deltas steady and small (-2 to +2).
         """.trimIndent()
 
         return try {
@@ -140,21 +152,19 @@ class MemoryEvolutionEngine {
             val json = JSONObject(jsonString)
             val shouldStore = json.optBoolean("shouldStoreMemory", false)
             val rawFact = json.optString("memoryFact", "").trim().take(240)
-            val normalizedExisting = existingMemories.map { it.fact.trim().lowercase() }
-            val isDuplicate = rawFact.isBlank() || normalizedExisting.any { existing ->
-                existing == rawFact.lowercase() ||
-                    existing.contains(rawFact.lowercase()) ||
-                    rawFact.lowercase().contains(existing)
-            }
+            val isDuplicate = rawFact.isBlank() || AntiLoopGuard.isDuplicateMemory(
+                candidateFact = rawFact,
+                existingFacts = existingMemories.map { it.fact }
+            )
 
             val finalFact = if (shouldStore && !isDuplicate) rawFact else null
             val category = MemoryCategory.safeValueOf(json.optString("memoryCategory"))
-            val confidence = json.optInt("confidence", 85).coerceIn(50, 100)
+            val confidence = json.optInt("confidence", 85).coerceIn(60, 100)
 
-            val warmthDelta = json.optInt("warmthDelta", 0).coerceIn(-3, 3)
-            val curiosityDelta = json.optInt("curiosityDelta", 0).coerceIn(-3, 3)
-            val directnessDelta = json.optInt("directnessDelta", 0).coerceIn(-3, 3)
-            val humorDelta = json.optInt("humorDelta", 0).coerceIn(-3, 3)
+            val warmthDelta = json.optInt("warmthDelta", 0).coerceIn(-2, 2)
+            val curiosityDelta = json.optInt("curiosityDelta", 0).coerceIn(-2, 2)
+            val directnessDelta = json.optInt("directnessDelta", 0).coerceIn(-2, 2)
+            val humorDelta = json.optInt("humorDelta", 0).coerceIn(-2, 2)
             val growthNote = json.optString("growthNote", "").trim().take(120).ifBlank { null }
 
             val delta = EvolutionDelta(

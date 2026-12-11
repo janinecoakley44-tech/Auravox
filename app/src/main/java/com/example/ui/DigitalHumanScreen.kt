@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
@@ -90,11 +90,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.audio.VoiceInputManager
 import com.example.data.CompanionMode
+import com.example.data.computeEvolutionProgression
 import com.example.model.AvatarPersona
 import com.example.model.AvatarPersonas
 import com.example.model.AvatarState
 import com.example.model.ChatMessage
 import com.example.model.PipelineTelemetry
+import com.example.ui.components.CodeLabSheet
 import com.example.ui.components.DigitalHumanStage
 import com.example.ui.components.IdentityMemorySkillsSheet
 import com.example.ui.components.PhotoAvatarSheet
@@ -113,9 +115,9 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAura
 
 private val STARTER_PROMPTS = listOf(
-    "Introduce yourself and mirror my communication style.",
-    "Remember that I prefer crisp, actionable engineering briefs.",
-    "What skills and memories do you have active right now?"
+    "Introduce yourself, your truthfulness rule, and mirror my style.",
+    "Write and run Python code to sum the first 30 prime numbers.",
+    "Remember that I value direct engineering feedback and continuous growth."
 )
 
 private enum class PendingMicAction {
@@ -137,6 +139,7 @@ fun DigitalHumanScreen(
     )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val codeLabState by viewModel.codeLabState.collectAsStateWithLifecycle()
     val liveViseme by viewModel.liveViseme.collectAsStateWithLifecycle()
     val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
     val selectedVoiceName by viewModel.selectedVoiceName.collectAsStateWithLifecycle()
@@ -149,6 +152,7 @@ fun DigitalHumanScreen(
     var showPipelineSheet by remember { mutableStateOf(false) }
     var showPhotoSheet by remember { mutableStateOf(false) }
     var showStudioSheet by remember { mutableStateOf(false) }
+    var showCodeLabSheet by remember { mutableStateOf(false) }
     var pendingMicAction by remember { mutableStateOf<PendingMicAction?>(null) }
 
     val voiceManager = remember(context) {
@@ -226,6 +230,14 @@ fun DigitalHumanScreen(
         uiState.selectedPersona.name
     }
 
+    val progression = remember(uiState.identity.evolutionCount, uiState.memories.size, uiState.skills) {
+        computeEvolutionProgression(
+            evolutionCount = uiState.identity.evolutionCount,
+            memoryCount = uiState.memories.size,
+            activeSkillCount = uiState.skills.count { it.active }
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -268,12 +280,13 @@ fun DigitalHumanScreen(
             ) {
                 StudioTopBar(
                     avatarName = uiState.appearance.displayName,
+                    stageIndex = progression.stageIndex,
                     evolutionCount = uiState.identity.evolutionCount,
-                    memoryCount = uiState.memories.size,
-                    activeSkillCount = uiState.skills.count { it.active },
+                    checkpointCount = uiState.checkpoints.size,
                     telemetry = uiState.telemetry,
                     isMuted = uiState.isMuted,
                     hasMessages = uiState.messages.isNotEmpty(),
+                    onOpenCodeLab = { showCodeLabSheet = true },
                     onOpenStudio = { showStudioSheet = true },
                     onToggleMute = { viewModel.toggleMute() },
                     onOpenPipeline = { showPipelineSheet = true },
@@ -459,6 +472,7 @@ fun DigitalHumanScreen(
             identity = uiState.identity,
             memories = uiState.memories,
             skills = uiState.skills,
+            checkpoints = uiState.checkpoints,
             userEmail = userEmail,
             onSaveIdentity = { viewModel.saveIdentity(it) },
             onAddMemory = { fact, cat -> viewModel.trainMemory(fact, cat) },
@@ -466,6 +480,9 @@ fun DigitalHumanScreen(
             onAddSkill = { title, inst, cat -> viewModel.addSkill(title, inst, cat) },
             onToggleSkill = { id, active -> viewModel.toggleSkill(id, active) },
             onDeleteSkill = { viewModel.deleteSkill(it) },
+            onCreateCheckpoint = { label -> viewModel.createManualCheckpoint(label) },
+            onRestoreCheckpoint = { cp -> viewModel.restoreCheckpoint(cp) },
+            onDeleteCheckpoint = { id -> viewModel.deleteCheckpoint(id) },
             onSignOut = {
                 showStudioSheet = false
                 onSignOut()
@@ -473,17 +490,34 @@ fun DigitalHumanScreen(
             onDismiss = { showStudioSheet = false }
         )
     }
+
+    if (showCodeLabSheet) {
+        CodeLabSheet(
+            codeLabState = codeLabState,
+            onSelectRuntimeMode = { viewModel.setCodeRuntimeMode(it) },
+            onTaskPromptChange = { viewModel.updateCodeLabPrompt(it) },
+            onSourceCodeChange = { viewModel.updateCodeLabSource(it) },
+            onGenerateAndRun = { viewModel.generateAndRunCodeLabTask() },
+            onRunSourceCode = { viewModel.runCodeLabSource() },
+            onShareResultToChat = { result ->
+                showCodeLabSheet = false
+                viewModel.shareCodeResultToChat(result)
+            },
+            onDismiss = { showCodeLabSheet = false }
+        )
+    }
 }
 
 @Composable
 private fun StudioTopBar(
     avatarName: String,
+    stageIndex: Int,
     evolutionCount: Long,
-    memoryCount: Int,
-    activeSkillCount: Int,
+    checkpointCount: Int,
     telemetry: PipelineTelemetry,
     isMuted: Boolean,
     hasMessages: Boolean,
+    onOpenCodeLab: () -> Unit,
     onOpenStudio: () -> Unit,
     onToggleMute: () -> Unit,
     onOpenPipeline: () -> Unit,
@@ -503,8 +537,8 @@ private fun StudioTopBar(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = telemetry.ttfaMs?.let { "TTFA ${it}ms · Evo #$evolutionCount · $memoryCount mem" }
-                    ?: "Evo #$evolutionCount · $memoryCount mem · $activeSkillCount skills",
+                text = telemetry.ttfaMs?.let { "TTFA ${it}ms · Stg $stageIndex · Evo #$evolutionCount" }
+                    ?: "Stage $stageIndex · Evo #$evolutionCount · $checkpointCount ckpts",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
                 maxLines = 1,
@@ -517,6 +551,34 @@ private fun StudioTopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Surface(
+                onClick = onOpenCodeLab,
+                shape = RoundedCornerShape(999.dp),
+                color = StudioSurfaceElevated,
+                border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("code_lab_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Code,
+                        contentDescription = "Open Code Lab to write and execute code",
+                        tint = EmeraldReady,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Code",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Surface(
                 onClick = onOpenStudio,
                 shape = RoundedCornerShape(999.dp),
                 color = StudioSurfaceElevated,
@@ -526,13 +588,13 @@ private fun StudioTopBar(
                     .testTag("studio_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Psychology,
-                        contentDescription = "Open Companion Identity, Memory and Skills Studio",
+                        contentDescription = "Open Companion Identity, Memory, Skills and Checkpoints Studio",
                         tint = VioletAura,
                         modifier = Modifier.size(16.dp)
                     )
@@ -554,7 +616,7 @@ private fun StudioTopBar(
                     .testTag("pipeline_button")
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -710,7 +772,7 @@ private fun GrowthBanner(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Self-Evolved: $growthNote",
+                        text = "Steady Evolution: $growthNote",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)

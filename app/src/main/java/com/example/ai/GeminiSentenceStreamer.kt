@@ -9,11 +9,15 @@ import com.example.model.AvatarPersona
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.CodeExecutionResultPart
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ExecutableCodePart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -45,12 +49,23 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "too many requests",
     "deadline exceeded",
 )
+private val CODE_INTENT_REGEX = Regex(
+    "\\b(write|run|execute|eval|compute|calculate|script|python|javascript|code|algorithm|prime|fibonacci|factorial|sort)\\b",
+    RegexOption.IGNORE_CASE
+)
 
 sealed interface StreamEvent {
     data class ModelSelected(val modelName: String) : StreamEvent
     data class FirstToken(val elapsedMs: Long) : StreamEvent
     data class PartialText(val fullTextSoFar: String) : StreamEvent
     data class SentenceReady(val sentence: String, val elapsedMs: Long) : StreamEvent
+    data class CodeExecutionObserved(
+        val language: String,
+        val code: String,
+        val outcome: String,
+        val output: String
+    ) : StreamEvent
+    data class LoopGuardTriggered(val reason: String) : StreamEvent
     data class Completed(val fullText: String) : StreamEvent
 }
 
@@ -70,10 +85,10 @@ class GeminiSentenceStreamer {
             CompanionMode.DIGITAL_TWIN ->
                 "Identity Mode: DIGITAL YOU · SELF-MIRROR. Your name is ${identity.avatarName}. " +
                     "Act as an evolving self-mirror of the user: reflect their phrasing, rhythm, mental models, values, and preferences " +
-                    "from retained memories while staying grounded as their digital reflection."
+                    "from retained memories while staying strictly truthful and grounded as their digital reflection."
             CompanionMode.COMPANION ->
                 "Identity Mode: AI COMPANION. Your name is ${identity.avatarName}. " +
-                    "Act as an adaptive, thoughtful, evolving partner to the user."
+                    "Act as an adaptive, continuously evolving partner to the user whose growth is ongoing and never finished."
         }
 
         val bioBlock = if (identity.identityBio.isNotBlank()) {
@@ -83,13 +98,13 @@ class GeminiSentenceStreamer {
         }
 
         val personalityBlock =
-            "Evolved Personality Profile (Evolution Cycle #${identity.evolutionCount}): " +
+            "Steady Evolved Personality Profile (Evolution Cycle #${identity.evolutionCount}): " +
                 "Communication Style='${identity.communicationStyle}', " +
                 "Warmth=${identity.warmthLevel}/100, " +
                 "Curiosity=${identity.curiosityLevel}/100, " +
                 "Directness=${identity.directnessLevel}/100, " +
                 "Humor=${identity.humorLevel}/100. " +
-                "Let these trait levels genuinely shape your tone, pacing, curiosity, and humor."
+                "Let these trait levels shape your tone naturally."
 
         val activeSkills = skills.filter { it.active }
         val skillsBlock = if (activeSkills.isNotEmpty()) {
@@ -105,7 +120,7 @@ class GeminiSentenceStreamer {
             val formatted = memories.take(20).joinToString("\n") {
                 "- (${it.category}, ${it.source}, ${it.confidence}%): ${it.fact}"
             }
-            "Retained Long-Term Memories (use naturally without sounding robotic):\n$formatted"
+            "Retained Long-Term Memories (use accurately; never invent memories not listed here):\n$formatted"
         } else {
             ""
         }
@@ -137,12 +152,13 @@ class GeminiSentenceStreamer {
         cache: LinkedHashMap<String, GenerativeModel>,
         modelName: String,
         thinkingLevel: ThinkingLevel,
-        effectiveSystemInstruction: String
+        effectiveSystemInstruction: String,
+        enableCodeExecution: Boolean
     ): GenerativeModel {
-        val cacheKey = "${modelName}_${effectiveSystemInstruction.hashCode()}_${effectiveSystemInstruction.length}"
+        val cacheKey = "${modelName}_${enableCodeExecution}_${effectiveSystemInstruction.hashCode()}_${effectiveSystemInstruction.length}"
         synchronized(cache) {
             cache[cacheKey]?.let { return it }
-            if (cache.size >= 8) {
+            if (cache.size >= 10) {
                 val eldestKey = cache.keys.firstOrNull()
                 if (eldestKey != null) cache.remove(eldestKey)
             }
@@ -153,6 +169,7 @@ class GeminiSentenceStreamer {
                         this.thinkingLevel = thinkingLevel
                     }
                 },
+                tools = if (enableCodeExecution) listOf(Tool.codeExecution()) else emptyList(),
                 systemInstruction = content {
                     text(effectiveSystemInstruction)
                 }
@@ -160,6 +177,13 @@ class GeminiSentenceStreamer {
             cache[cacheKey] = created
             return created
         }
+    }
+
+    private fun shouldUseCodeExecution(userText: String): Boolean {
+        val trimmed = userText.trim()
+        if (!CODE_INTENT_REGEX.containsMatchIn(trimmed)) return false
+        val strongTriggers = listOf("run ", "execute ", "write code", "python", "javascript", "calculate", "compute", "script")
+        return strongTriggers.any { it in trimmed.lowercase() }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -177,10 +201,6 @@ class GeminiSentenceStreamer {
         return false
     }
 
-    /**
-     * Streams LLM tokens and yields complete sentences as boundaries arrive so TTS starts early,
-     * injecting Identity, evolved Personality traits, Retained Memories, Active Skills, and Soul Shield.
-     */
     fun streamLlmSentences(
         history: List<Content>,
         userText: String,
@@ -198,12 +218,22 @@ class GeminiSentenceStreamer {
             skills = skills,
             shieldEnabled = shieldEnabled
         )
-        return streamContentTurn(
-            history = history,
-            userContent = content("user") { text(userText) },
-            effectiveSystemInstruction = instruction,
-            turnStartMs = turnStartMs
-        )
+        val useCodeTool = shouldUseCodeExecution(userText)
+        return if (useCodeTool) {
+            streamCodeExecutionChatTurn(
+                history = history,
+                userText = userText,
+                effectiveSystemInstruction = instruction,
+                turnStartMs = turnStartMs
+            )
+        } else {
+            streamContentTurn(
+                history = history,
+                userContent = content("user") { text(userText) },
+                effectiveSystemInstruction = instruction,
+                turnStartMs = turnStartMs
+            )
+        }
     }
 
     fun streamLlmSentencesFromAudio(
@@ -228,11 +258,109 @@ class GeminiSentenceStreamer {
             history = history,
             userContent = content("user") {
                 inlineData(bytes = audioBytes, mimeType = mimeType)
-                text("Listen carefully to this spoken voice message from the user and respond naturally aloud.")
+                text("Listen carefully to this spoken voice message from the user and respond truthfully and naturally aloud.")
             },
             effectiveSystemInstruction = instruction,
             turnStartMs = turnStartMs
         )
+    }
+
+    private fun streamCodeExecutionChatTurn(
+        history: List<Content>,
+        userText: String,
+        effectiveSystemInstruction: String,
+        turnStartMs: Long
+    ): Flow<StreamEvent> = flow {
+        val primary = getModel(primaryModels, PRIMARY_MODEL, ThinkingLevel.LOW, effectiveSystemInstruction, enableCodeExecution = true)
+        val fallback = getModel(fallbackModels, FALLBACK_MODEL, ThinkingLevel.MINIMAL, effectiveSystemInstruction, enableCodeExecution = true)
+
+        suspend fun runCodeChat(model: GenerativeModel, modelName: String): String {
+            emit(StreamEvent.ModelSelected(modelName))
+            val chat = model.startChat(history = history)
+            val response = chat.sendMessage(
+                "$userText\n\n(Use your code execution tool when computation/execution is needed and report only real observed outputs.)"
+            )
+            emit(StreamEvent.FirstToken(System.currentTimeMillis() - turnStartMs))
+
+            val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
+            val spokenBuilder = StringBuilder()
+            val displayBuilder = StringBuilder()
+            var latestCode = ""
+
+            for (part in parts) {
+                when (part) {
+                    is TextPart -> {
+                        if (part.text.isNotBlank()) {
+                            if (spokenBuilder.isNotEmpty()) spokenBuilder.append(' ')
+                            spokenBuilder.append(part.text.trim())
+                            if (displayBuilder.isNotEmpty()) displayBuilder.append("\n\n")
+                            displayBuilder.append(part.text.trim())
+                        }
+                    }
+                    is ExecutableCodePart -> {
+                        latestCode = part.code.trim()
+                        if (displayBuilder.isNotEmpty()) displayBuilder.append("\n\n")
+                        displayBuilder.append("[Executed ${part.language} Code]\n${latestCode}")
+                    }
+                    is CodeExecutionResultPart -> {
+                        val out = part.output?.trim().orEmpty()
+                        emit(
+                            StreamEvent.CodeExecutionObserved(
+                                language = "Python",
+                                code = latestCode,
+                                outcome = part.outcome,
+                                output = out
+                            )
+                        )
+                        if (displayBuilder.isNotEmpty()) displayBuilder.append("\n\n")
+                        displayBuilder.append("[Verified Output · ${part.outcome}]\n$out")
+                    }
+                }
+            }
+
+            val finalDisplay = displayBuilder.toString().trim()
+            val spokenText = spokenBuilder.toString().trim().ifBlank { finalDisplay }
+            emit(StreamEvent.PartialText(finalDisplay))
+
+            val loopTracker = AntiLoopGuard.TurnLoopTracker()
+            val sentences = spokenText.split(SENTENCE_BOUNDARY_REGEX).map { cleanForSpeech(it) }.filter { it.isNotBlank() }
+            for (s in sentences) {
+                when (loopTracker.shouldSkipOrBreak(s)) {
+                    AntiLoopGuard.LoopDecision.ACCEPT -> {
+                        emit(StreamEvent.SentenceReady(s, System.currentTimeMillis() - turnStartMs))
+                    }
+                    AntiLoopGuard.LoopDecision.SKIP_SENTENCE -> Unit
+                    AntiLoopGuard.LoopDecision.BREAK_LOOP -> {
+                        emit(StreamEvent.LoopGuardTriggered("Duplicate sentence loop intercepted."))
+                        break
+                    }
+                }
+            }
+            return finalDisplay
+        }
+
+        val finalFullText = try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                runCodeChat(primary, PRIMARY_MODEL)
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary code chat timed out; failing over to $FALLBACK_MODEL", e)
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                runCodeChat(fallback, FALLBACK_MODEL)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary code chat transient failure; failing over to $FALLBACK_MODEL", e)
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                runCodeChat(fallback, FALLBACK_MODEL)
+            }
+        }
+
+        emit(StreamEvent.Completed(finalFullText))
     }
 
     private fun streamContentTurn(
@@ -241,8 +369,8 @@ class GeminiSentenceStreamer {
         effectiveSystemInstruction: String,
         turnStartMs: Long
     ): Flow<StreamEvent> = flow {
-        val primary = getModel(primaryModels, PRIMARY_MODEL, ThinkingLevel.LOW, effectiveSystemInstruction)
-        val fallback = getModel(fallbackModels, FALLBACK_MODEL, ThinkingLevel.MINIMAL, effectiveSystemInstruction)
+        val primary = getModel(primaryModels, PRIMARY_MODEL, ThinkingLevel.LOW, effectiveSystemInstruction, enableCodeExecution = false)
+        val fallback = getModel(fallbackModels, FALLBACK_MODEL, ThinkingLevel.MINIMAL, effectiveSystemInstruction, enableCodeExecution = false)
 
         var emittedAnySentence = false
 
@@ -252,8 +380,11 @@ class GeminiSentenceStreamer {
             val sentenceBuffer = StringBuilder()
             val fullAccumulated = StringBuilder()
             var seenFirstToken = false
+            val loopTracker = AntiLoopGuard.TurnLoopTracker()
+            var loopBroken = false
 
             chat.sendMessageStream(userContent).collect { chunk ->
+                if (loopBroken) return@collect
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     if (!seenFirstToken) {
@@ -261,37 +392,62 @@ class GeminiSentenceStreamer {
                         emit(StreamEvent.FirstToken(System.currentTimeMillis() - turnStartMs))
                     }
                     sentenceBuffer.append(delta)
-                    fullAccumulated.append(delta)
-                    emit(StreamEvent.PartialText(fullAccumulated.toString()))
 
                     var match = SENTENCE_BOUNDARY_REGEX.find(sentenceBuffer)
-                    while (match != null) {
+                    while (match != null && !loopBroken) {
                         val endIdx = match.range.last + 1
                         val rawSentence = sentenceBuffer.substring(0, endIdx).trim()
                         sentenceBuffer.delete(0, endIdx)
                         if (rawSentence.isNotEmpty()) {
-                            emittedAnySentence = true
-                            emit(
-                                StreamEvent.SentenceReady(
-                                    sentence = cleanForSpeech(rawSentence),
-                                    elapsedMs = System.currentTimeMillis() - turnStartMs
-                                )
-                            )
+                            val cleanSentence = cleanForSpeech(rawSentence)
+                            when (loopTracker.shouldSkipOrBreak(cleanSentence)) {
+                                AntiLoopGuard.LoopDecision.ACCEPT -> {
+                                    if (fullAccumulated.isNotEmpty()) fullAccumulated.append(' ')
+                                    fullAccumulated.append(rawSentence)
+                                    emit(StreamEvent.PartialText(fullAccumulated.toString()))
+                                    emittedAnySentence = true
+                                    emit(
+                                        StreamEvent.SentenceReady(
+                                            sentence = cleanSentence,
+                                            elapsedMs = System.currentTimeMillis() - turnStartMs
+                                        )
+                                    )
+                                }
+                                AntiLoopGuard.LoopDecision.SKIP_SENTENCE -> {
+                                    Log.w(TAG, "AntiLoopGuard skipped duplicate sentence.")
+                                }
+                                AntiLoopGuard.LoopDecision.BREAK_LOOP -> {
+                                    loopBroken = true
+                                    emit(StreamEvent.LoopGuardTriggered("Repetitive output loop terminated cleanly."))
+                                }
+                            }
                         }
                         match = SENTENCE_BOUNDARY_REGEX.find(sentenceBuffer)
+                    }
+
+                    if (!loopBroken && sentenceBuffer.isNotEmpty()) {
+                        val preview = (fullAccumulated.toString() + " " + sentenceBuffer.toString()).trim()
+                        emit(StreamEvent.PartialText(preview))
                     }
                 }
             }
 
-            val tail = sentenceBuffer.toString().trim()
-            if (tail.isNotEmpty()) {
-                emittedAnySentence = true
-                emit(
-                    StreamEvent.SentenceReady(
-                        sentence = cleanForSpeech(tail),
-                        elapsedMs = System.currentTimeMillis() - turnStartMs
-                    )
-                )
+            if (!loopBroken) {
+                val tail = sentenceBuffer.toString().trim()
+                if (tail.isNotEmpty()) {
+                    val cleanTail = cleanForSpeech(tail)
+                    if (loopTracker.shouldSkipOrBreak(cleanTail) == AntiLoopGuard.LoopDecision.ACCEPT) {
+                        if (fullAccumulated.isNotEmpty()) fullAccumulated.append(' ')
+                        fullAccumulated.append(tail)
+                        emittedAnySentence = true
+                        emit(
+                            StreamEvent.SentenceReady(
+                                sentence = cleanTail,
+                                elapsedMs = System.currentTimeMillis() - turnStartMs
+                            )
+                        )
+                    }
+                }
             }
 
             return fullAccumulated.toString().trim()

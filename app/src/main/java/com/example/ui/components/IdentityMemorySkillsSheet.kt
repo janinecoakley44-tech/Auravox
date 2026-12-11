@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +23,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +38,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -47,6 +51,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -64,11 +69,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.CompanionMode
 import com.example.data.CustomSkill
+import com.example.data.EvolutionCheckpoint
 import com.example.data.IdentityProfile
 import com.example.data.MemoryCategory
 import com.example.data.MemorySource
 import com.example.data.RetainedMemory
 import com.example.data.SkillCategory
+import com.example.data.computeEvolutionProgression
 import com.example.ui.theme.CyanDeep
 import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.CyanPulse
@@ -80,6 +87,8 @@ import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAura
+import java.text.SimpleDateFormat
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private val STYLE_PRESETS = listOf(
@@ -96,6 +105,7 @@ fun IdentityMemorySkillsSheet(
     identity: IdentityProfile,
     memories: List<RetainedMemory>,
     skills: List<CustomSkill>,
+    checkpoints: List<EvolutionCheckpoint>,
     userEmail: String?,
     onSaveIdentity: (IdentityProfile) -> Unit,
     onAddMemory: (String, MemoryCategory) -> Unit,
@@ -103,20 +113,21 @@ fun IdentityMemorySkillsSheet(
     onAddSkill: (String, String, SkillCategory) -> Unit,
     onToggleSkill: (String, Boolean) -> Unit,
     onDeleteSkill: (String) -> Unit,
+    onCreateCheckpoint: (String) -> Unit,
+    onRestoreCheckpoint: (EvolutionCheckpoint) -> Unit,
+    onDeleteCheckpoint: (String) -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    val growthTier = remember(identity.evolutionCount, memories.size, skills.size) {
-        val score = identity.evolutionCount + memories.size + skills.count { it.active } * 2
-        when {
-            score >= 25 -> "Transcendent Mirror · Stage IV"
-            score >= 12 -> "Adaptive Resonance · Stage III"
-            score >= 4 -> "Emerging Twin · Stage II"
-            else -> "Awakening Seed · Stage I"
-        }
+    val progression = remember(identity.evolutionCount, memories.size, skills) {
+        computeEvolutionProgression(
+            evolutionCount = identity.evolutionCount,
+            memoryCount = memories.size,
+            activeSkillCount = skills.count { it.active }
+        )
     }
 
     ModalBottomSheet(
@@ -143,12 +154,24 @@ fun IdentityMemorySkillsSheet(
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Text(
-                        text = "$growthTier · ${identity.evolutionCount} evolutions",
+                        text = "${progression.stageTitle} · ${identity.evolutionCount} evolutions (ongoing)",
                         style = MaterialTheme.typography.labelMedium,
                         color = VioletAura
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LinearProgressIndicator(
+                progress = { progression.progressFraction },
+                color = VioletAura,
+                trackColor = StudioSurfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -168,7 +191,7 @@ fun IdentityMemorySkillsSheet(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Memory (${memories.size})") },
+                    text = { Text("Mem (${memories.size})") },
                     icon = { Icon(Icons.Default.Memory, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("studio_tab_memory")
                 )
@@ -178,6 +201,13 @@ fun IdentityMemorySkillsSheet(
                     text = { Text("Skills (${skills.count { it.active }})") },
                     icon = { Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("studio_tab_skills")
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Evo (${checkpoints.size})") },
+                    icon = { Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("studio_tab_checkpoints")
                 )
             }
 
@@ -195,11 +225,20 @@ fun IdentityMemorySkillsSheet(
                     onAddMemory = onAddMemory,
                     onDeleteMemory = onDeleteMemory
                 )
-                else -> SkillsTabContent(
+                2 -> SkillsTabContent(
                     skills = skills,
                     onAddSkill = onAddSkill,
                     onToggleSkill = onToggleSkill,
                     onDeleteSkill = onDeleteSkill
+                )
+                else -> CheckpointsTabContent(
+                    progressionLabel = progression.stageTitle,
+                    score = progression.score,
+                    nextThreshold = progression.nextThreshold,
+                    checkpoints = checkpoints,
+                    onCreateCheckpoint = onCreateCheckpoint,
+                    onRestoreCheckpoint = onRestoreCheckpoint,
+                    onDeleteCheckpoint = onDeleteCheckpoint
                 )
             }
         }
@@ -240,6 +279,32 @@ private fun IdentityTabContent(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = StudioSurfaceElevated,
+            border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.5f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.VerifiedUser,
+                    contentDescription = null,
+                    tint = EmeraldReady,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Truthfulness Core LOCKED ON · Cannot lie or fabricate results · Anti-loop guard active",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EmeraldReady
+                )
+            }
+        }
+
         Text(
             text = "IDENTITY ADAPTATION MODE",
             style = MaterialTheme.typography.labelSmall,
@@ -353,11 +418,11 @@ private fun IdentityTabContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Self-Evolving Memory & Traits",
+                            text = "Steady Continuous Evolution",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Automatically retains insights & nudges personality after each turn",
+                            text = "Never finished: retains verified insights & auto-checkpoints every 3 evolutions",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -427,6 +492,181 @@ private fun IdentityTabContent(
 }
 
 @Composable
+private fun CheckpointsTabContent(
+    progressionLabel: String,
+    score: Long,
+    nextThreshold: Long,
+    checkpoints: List<EvolutionCheckpoint>,
+    onCreateCheckpoint: (String) -> Unit,
+    onRestoreCheckpoint: (EvolutionCheckpoint) -> Unit,
+    onDeleteCheckpoint: (String) -> Unit
+) {
+    var checkpointLabel by remember { mutableStateOf("") }
+    val dateFmt = remember { SimpleDateFormat("MMM d · HH:mm", Locale.US) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = StudioSurfaceElevated,
+            border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.5f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = progressionLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = VioletAura
+                )
+                Text(
+                    text = "Growth Score $score -> Next Horizon $nextThreshold (continuous & unbounded)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = checkpointLabel,
+            onValueChange = { checkpointLabel = it.take(80) },
+            placeholder = { Text("Checkpoint label (optional, e.g., Post-Code-Skill Milestone)") },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanPulse,
+                unfocusedBorderColor = StudioOutline
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("checkpoint_label_input")
+        )
+
+        Button(
+            onClick = {
+                onCreateCheckpoint(checkpointLabel.trim())
+                checkpointLabel = ""
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CyanPulse,
+                contentColor = StudioObsidian
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("create_checkpoint_button")
+        ) {
+            Icon(Icons.Default.BookmarkAdd, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Save Evolution Checkpoint")
+        }
+
+        if (checkpoints.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No checkpoints saved yet. Milestones auto-save at steady intervals or tap above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(checkpoints, key = { it.id }) { cp ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = StudioSurfaceElevated,
+                        border = BorderStroke(1.dp, StudioOutline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = cp.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CyanGlow,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = cp.createdAt?.toDate()?.let { dateFmt.format(it) } ?: "Just now",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Text(
+                                text = "${cp.stageTitle} · Evo #${cp.evolutionCount} · ${cp.memoryCount} mem · ${cp.activeSkillCount} skills",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VioletAura
+                            )
+                            Text(
+                                text = "Traits W:${cp.warmthLevel} C:${cp.curiosityLevel} D:${cp.directnessLevel} H:${cp.humorLevel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            if (cp.summary.isNotBlank()) {
+                                Text(
+                                    text = cp.summary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = { onRestoreCheckpoint(cp) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Restore,
+                                        contentDescription = "Restore checkpoint traits",
+                                        tint = CyanPulse,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Restore Snapshot", color = CyanPulse)
+                                }
+                                IconButton(
+                                    onClick = { onDeleteCheckpoint(cp.id) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete checkpoint",
+                                        tint = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TraitSlider(
     label: String,
     value: Int,
@@ -466,7 +706,7 @@ private fun MemoryTabContent(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "Train explicit memories or inspect insights your companion self-evolved from conversations.",
+            text = "Train explicit memories or inspect insights your companion self-evolved without circular duplicates.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )

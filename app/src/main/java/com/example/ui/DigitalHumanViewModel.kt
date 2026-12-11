@@ -10,6 +10,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.AvatarPhotoGenerator
+import com.example.ai.CodeExecutionEngine
+import com.example.ai.CodeRunResult
+import com.example.ai.CodeRuntimeMode
 import com.example.ai.GeminiSentenceStreamer
 import com.example.ai.MemoryEvolutionEngine
 import com.example.ai.SoulShieldPolicy
@@ -19,11 +22,13 @@ import com.example.audio.VisemeGenerator
 import com.example.audio.VoiceNoteRecorder
 import com.example.data.AuraProfileRepository
 import com.example.data.CustomSkill
+import com.example.data.EvolutionCheckpoint
 import com.example.data.IdentityProfile
 import com.example.data.MemoryCategory
 import com.example.data.MemorySource
 import com.example.data.RetainedMemory
 import com.example.data.SkillCategory
+import com.example.data.computeEvolutionProgression
 import com.example.model.AvatarAppearance
 import com.example.model.AvatarPersona
 import com.example.model.AvatarPersonas
@@ -34,6 +39,9 @@ import com.example.model.PipelineEventLog
 import com.example.model.PipelineTelemetry
 import com.example.model.SpeechChunkPayload
 import com.example.model.VoiceOption
+import com.example.ui.components.CodeLabUiState
+import com.example.ui.components.DEFAULT_JS_SAMPLE
+import com.example.ui.components.DEFAULT_PY_SAMPLE
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -72,6 +80,7 @@ data class DigitalHumanUiState(
     val identity: IdentityProfile = IdentityProfile(),
     val memories: List<RetainedMemory> = emptyList(),
     val skills: List<CustomSkill> = emptyList(),
+    val checkpoints: List<EvolutionCheckpoint> = emptyList(),
     val latestGrowthNote: String? = null,
     val sourcePhotoBitmap: Bitmap? = null,
     val studioPortraitBitmap: Bitmap? = null,
@@ -112,6 +121,7 @@ class DigitalHumanViewModel(
 
     private val sentenceStreamer = GeminiSentenceStreamer()
     private val memoryEvolutionEngine = MemoryEvolutionEngine()
+    private val codeExecutionEngine = CodeExecutionEngine(application.applicationContext)
     private val speechEngine = SpeechSynthesisEngine(application.applicationContext)
     private val photoGenerator = AvatarPhotoGenerator()
     private val voiceRecorder = VoiceNoteRecorder()
@@ -123,11 +133,15 @@ class DigitalHumanViewModel(
     private var activeTurnJob: Job? = null
     private var activePhotoJob: Job? = null
     private var activeEvolutionJob: Job? = null
+    private var activeCodeJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         DigitalHumanUiState(identity = IdentityProfile(id = "active", userId = userId))
     )
     val uiState: StateFlow<DigitalHumanUiState> = _uiState.asStateFlow()
+
+    private val _codeLabState = MutableStateFlow(CodeLabUiState())
+    val codeLabState: StateFlow<CodeLabUiState> = _codeLabState.asStateFlow()
 
     val liveViseme: StateFlow<LiveVisemeState> = speechEngine.liveViseme
     val availableVoices: StateFlow<List<VoiceOption>> = speechEngine.availableVoices
@@ -155,7 +169,10 @@ class DigitalHumanViewModel(
         }
         appendEventLog(
             "soul_shield",
-            JSONObject().put("type", "soul_shield").put("status", "active").put("mode", "grounded_ai")
+            JSONObject()
+                .put("type", "soul_shield")
+                .put("status", "active")
+                .put("truthfulness_core", "locked_on")
         )
         appendEventLog("state", JSONObject().put("type", "state").put("state", "idle"))
     }
@@ -221,7 +238,141 @@ class DigitalHumanViewModel(
                     _uiState.update { it.copy(skills = skills) }
                 }
         }
+
+        viewModelScope.launch {
+            repository.observeCheckpoints(userId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.e(VM_TAG, "Checkpoints stream failed", error)
+                    _uiState.update {
+                        it.copy(errorMessage = firestoreError?.localizedMessage ?: error.localizedMessage ?: "Failed to sync checkpoints.")
+                    }
+                }
+                .collect { checkpoints ->
+                    _uiState.update { it.copy(checkpoints = checkpoints) }
+                }
+        }
     }
+
+    // --- Code Lab (Write, Run & Execute Real Code) ---
+
+    fun setCodeRuntimeMode(mode: CodeRuntimeMode) {
+        _codeLabState.update { current ->
+            val shouldSwapDefault = current.sourceCode == DEFAULT_JS_SAMPLE || current.sourceCode == DEFAULT_PY_SAMPLE
+            current.copy(
+                runtimeMode = mode,
+                sourceCode = if (shouldSwapDefault) {
+                    if (mode == CodeRuntimeMode.LOCAL_JS) DEFAULT_JS_SAMPLE else DEFAULT_PY_SAMPLE
+                } else {
+                    current.sourceCode
+                },
+                errorMessage = null
+            )
+        }
+    }
+
+    fun updateCodeLabPrompt(prompt: String) {
+        _codeLabState.update { it.copy(taskPrompt = prompt) }
+    }
+
+    fun updateCodeLabSource(code: String) {
+        _codeLabState.update { it.copy(sourceCode = code) }
+    }
+
+    fun runCodeLabSource() {
+        val snapshot = _codeLabState.value
+        val code = snapshot.sourceCode.trim()
+        if (code.isEmpty() || snapshot.isRunning) return
+
+        activeCodeJob?.cancel()
+        activeCodeJob = viewModelScope.launch {
+            _codeLabState.update { it.copy(isRunning = true, errorMessage = null) }
+            try {
+                val result = when (snapshot.runtimeMode) {
+                    CodeRuntimeMode.LOCAL_JS -> codeExecutionEngine.runLocalJavaScript(code)
+                    CodeRuntimeMode.CLOUD_PYTHON -> codeExecutionEngine.executePythonTask(code, isRawPythonCode = true)
+                }
+                _codeLabState.update {
+                    it.copy(isRunning = false, lastResult = result)
+                }
+                appendCodeEventLog(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Code execution failed", e)
+                _codeLabState.update {
+                    it.copy(
+                        isRunning = false,
+                        errorMessage = e.localizedMessage ?: "Code execution failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun generateAndRunCodeLabTask() {
+        val snapshot = _codeLabState.value
+        val task = snapshot.taskPrompt.trim()
+        if (task.isEmpty() || snapshot.isRunning) return
+
+        activeCodeJob?.cancel()
+        activeCodeJob = viewModelScope.launch {
+            _codeLabState.update { it.copy(isRunning = true, errorMessage = null) }
+            try {
+                val result = when (snapshot.runtimeMode) {
+                    CodeRuntimeMode.LOCAL_JS -> codeExecutionEngine.generateAndRunLocalJavaScript(task)
+                    CodeRuntimeMode.CLOUD_PYTHON -> codeExecutionEngine.executePythonTask(task, isRawPythonCode = false)
+                }
+                _codeLabState.update {
+                    it.copy(
+                        isRunning = false,
+                        sourceCode = result.code.ifBlank { it.sourceCode },
+                        lastResult = result
+                    )
+                }
+                appendCodeEventLog(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "AI code write & execution failed", e)
+                _codeLabState.update {
+                    it.copy(
+                        isRunning = false,
+                        errorMessage = e.localizedMessage ?: "AI code generation & execution failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun shareCodeResultToChat(result: CodeRunResult) {
+        val summaryPrompt = buildString {
+            append("I just executed ${result.language} code (${result.outcome}, ${result.elapsedMs}ms). ")
+            append("Here is the verified real output:\n")
+            if (result.stdout.isNotBlank()) append("Output: ${result.stdout.take(400)}\n")
+            if (result.returnValue.isNotBlank()) append("Return value: ${result.returnValue.take(200)}\n")
+            append("Summarize what this real execution proved in 2 concise spoken sentences.")
+        }
+        submitUserTurn(summaryPrompt)
+    }
+
+    private fun appendCodeEventLog(result: CodeRunResult) {
+        appendEventLog(
+            "code_execution",
+            JSONObject()
+                .put("type", "code_execution")
+                .put("language", result.language)
+                .put("outcome", result.outcome)
+                .put("succeeded", result.succeeded)
+                .put("elapsed_ms", result.elapsedMs)
+                .put("output_preview", result.stdout.take(160))
+        )
+    }
+
+    // --- Identity, Memory, Skills & Steady Evolution Checkpoints ---
 
     fun saveIdentity(updated: IdentityProfile) {
         viewModelScope.launch {
@@ -317,6 +468,92 @@ class DigitalHumanViewModel(
         }
     }
 
+    fun createManualCheckpoint(customLabel: String) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val activeSkills = state.skills.count { it.active }
+            val progression = computeEvolutionProgression(
+                evolutionCount = state.identity.evolutionCount,
+                memoryCount = state.memories.size,
+                activeSkillCount = activeSkills
+            )
+            val label = customLabel.trim().ifBlank { "Checkpoint #${state.identity.evolutionCount}" }
+            val summary = "Traits W:${state.identity.warmthLevel} C:${state.identity.curiosityLevel} " +
+                "D:${state.identity.directnessLevel} H:${state.identity.humorLevel}"
+            val result = repository.createCheckpoint(
+                label = label,
+                stageTitle = progression.stageTitle,
+                identity = state.identity,
+                memoryCount = state.memories.size,
+                activeSkillCount = activeSkills,
+                summary = summary
+            )
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to create evolution checkpoint.")
+                }
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(latestGrowthNote = "Saved checkpoint \"$label\" (${progression.stageTitle}).")
+                }
+                appendEventLog(
+                    "checkpoint",
+                    JSONObject()
+                        .put("type", "checkpoint_created")
+                        .put("label", label)
+                        .put("stage", progression.stageTitle)
+                        .put("evolution_count", state.identity.evolutionCount)
+                )
+            }
+        }
+    }
+
+    fun restoreCheckpoint(checkpoint: EvolutionCheckpoint) {
+        viewModelScope.launch {
+            val current = _uiState.value.identity
+            // Maintain steady monotonic progression count even when restoring a trait snapshot.
+            val steadyCount = maxOf(current.evolutionCount, checkpoint.evolutionCount)
+            val restored = current.copy(
+                companionMode = checkpoint.companionMode,
+                avatarName = checkpoint.avatarName,
+                communicationStyle = checkpoint.communicationStyle,
+                warmthLevel = checkpoint.warmthLevel,
+                curiosityLevel = checkpoint.curiosityLevel,
+                directnessLevel = checkpoint.directnessLevel,
+                humorLevel = checkpoint.humorLevel,
+                evolutionCount = steadyCount
+            )
+            val result = repository.saveIdentityProfile(restored)
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to restore checkpoint.")
+                }
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(latestGrowthNote = "Restored snapshot \"${checkpoint.label}\" (steady Evo #$steadyCount preserved).")
+                }
+                appendEventLog(
+                    "checkpoint",
+                    JSONObject()
+                        .put("type", "checkpoint_restored")
+                        .put("label", checkpoint.label)
+                        .put("steady_evolution_count", steadyCount)
+                )
+            }
+        }
+    }
+
+    fun deleteCheckpoint(checkpointId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteCheckpoint(checkpointId)
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.localizedMessage ?: "Unable to delete checkpoint.")
+                }
+            }
+        }
+    }
+
     fun dismissGrowthNote() {
         _uiState.update { it.copy(latestGrowthNote = null) }
     }
@@ -359,7 +596,7 @@ class DigitalHumanViewModel(
             state.copy(
                 soulShieldEnabled = next,
                 telemetry = state.telemetry.copy(
-                    shieldStatus = if (next) "ACTIVE" else "PAUSED"
+                    shieldStatus = if (next) "ACTIVE" else "TRUTH-CORE"
                 )
             )
         }
@@ -368,7 +605,7 @@ class DigitalHumanViewModel(
             JSONObject()
                 .put("type", "soul_shield")
                 .put("enabled", next)
-                .put("status", if (next) "active" else "paused")
+                .put("truthfulness_core", "always_locked_on")
         )
     }
 
@@ -578,7 +815,7 @@ class DigitalHumanViewModel(
                 latestGrowthNote = null,
                 telemetry = PipelineTelemetry(
                     activeVoiceName = it.telemetry.activeVoiceName,
-                    shieldStatus = if (it.soulShieldEnabled) "ACTIVE" else "PAUSED"
+                    shieldStatus = if (it.soulShieldEnabled) "ACTIVE" else "TRUTH-CORE"
                 ),
                 eventLogs = emptyList(),
                 errorMessage = null
@@ -623,7 +860,7 @@ class DigitalHumanViewModel(
         )
 
         if (!shieldCheck.allowed) {
-            val blockMsg = shieldCheck.blockReason ?: "Request blocked by Soul Shield."
+            val blockMsg = shieldCheck.blockReason ?: "Request blocked by Truthfulness Core."
             _uiState.update { current ->
                 current.copy(
                     draftInput = if (rawPrompt == null) "" else current.draftInput,
@@ -711,8 +948,8 @@ class DigitalHumanViewModel(
                     ttfsMs = null,
                     ttfaMs = null,
                     activeModel = "gemini-4-hydrogen",
-                    shieldStatus = if (shieldEnabled) "VERIFIED" else "PAUSED",
-                    shieldVerifiedTurns = if (shieldEnabled) current.telemetry.shieldVerifiedTurns + 1 else current.telemetry.shieldVerifiedTurns,
+                    shieldStatus = if (shieldEnabled) "VERIFIED" else "TRUTH-CORE",
+                    shieldVerifiedTurns = current.telemetry.shieldVerifiedTurns + 1,
                     queuedSentences = 0,
                     totalChunksSent = 0
                 )
@@ -816,6 +1053,35 @@ class DigitalHumanViewModel(
                                     sentenceChannel.send(event.sentence)
                                 }
 
+                                is StreamEvent.CodeExecutionObserved -> {
+                                    val resultObj = CodeRunResult(
+                                        language = event.language,
+                                        code = event.code,
+                                        stdout = event.output,
+                                        returnValue = "",
+                                        outcome = event.outcome,
+                                        succeeded = event.outcome.contains("OK", ignoreCase = true)
+                                    )
+                                    _codeLabState.update {
+                                        it.copy(
+                                            runtimeMode = CodeRuntimeMode.CLOUD_PYTHON,
+                                            sourceCode = event.code.ifBlank { it.sourceCode },
+                                            lastResult = resultObj
+                                        )
+                                    }
+                                    appendCodeEventLog(resultObj)
+                                }
+
+                                is StreamEvent.LoopGuardTriggered -> {
+                                    appendEventLog(
+                                        "anti_loop",
+                                        JSONObject()
+                                            .put("type", "anti_loop_guard")
+                                            .put("action", "terminated_repetition")
+                                            .put("reason", event.reason)
+                                    )
+                                }
+
                                 is StreamEvent.Completed -> {
                                     finalAssistantText = event.fullText
                                 }
@@ -832,6 +1098,9 @@ class DigitalHumanViewModel(
                 if (finalAssistantText.isNotBlank()) {
                     conversationHistory.add(historyRecordContent)
                     conversationHistory.add(content("model") { text(finalAssistantText) })
+                    if (conversationHistory.size > 24) {
+                        repeat(2) { if (conversationHistory.isNotEmpty()) conversationHistory.removeAt(0) }
+                    }
                     updateAssistantMessage(assistantMsgId, finalAssistantText, isStreaming = false)
 
                     triggerBackgroundEvolution(evolutionUserPrompt, finalAssistantText)
@@ -891,7 +1160,7 @@ class DigitalHumanViewModel(
                 existingMemories = currentSnapshot.memories
             ) ?: return@launch
 
-            var evolvedSomething = false
+            var storedNewMemory = false
             if (!delta.newMemoryFact.isNullOrBlank()) {
                 val memResult = repository.addMemory(
                     fact = delta.newMemoryFact,
@@ -900,28 +1169,52 @@ class DigitalHumanViewModel(
                     confidence = delta.confidence
                 )
                 if (memResult.isSuccess) {
-                    evolvedSomething = true
+                    storedNewMemory = true
                 }
             }
 
+            val nextEvoCount = identity.evolutionCount + 1L
             val updatedIdentity = identity.copy(
                 warmthLevel = (identity.warmthLevel + delta.warmthDelta).coerceIn(0, 100),
                 curiosityLevel = (identity.curiosityLevel + delta.curiosityDelta).coerceIn(0, 100),
                 directnessLevel = (identity.directnessLevel + delta.directnessDelta).coerceIn(0, 100),
                 humorLevel = (identity.humorLevel + delta.humorDelta).coerceIn(0, 100),
-                evolutionCount = identity.evolutionCount + 1L
+                evolutionCount = nextEvoCount
             )
-            if (evolvedSomething || delta.warmthDelta != 0 || delta.curiosityDelta != 0 ||
+            if (storedNewMemory || delta.warmthDelta != 0 || delta.curiosityDelta != 0 ||
                 delta.directnessDelta != 0 || delta.humorDelta != 0
             ) {
                 repository.saveIdentityProfile(updatedIdentity)
-                val note = delta.growthNote ?: delta.newMemoryFact ?: "Personality weights subtly adapted."
+
+                val newMemCount = currentSnapshot.memories.size + if (storedNewMemory) 1 else 0
+                val activeSkillCount = currentSnapshot.skills.count { it.active }
+                val progression = computeEvolutionProgression(
+                    evolutionCount = nextEvoCount,
+                    memoryCount = newMemCount,
+                    activeSkillCount = activeSkillCount
+                )
+
+                val note = delta.growthNote ?: delta.newMemoryFact ?: "Steady evolutionary trait adjustment."
+
+                // Steady progression auto-checkpoint on milestone #1 and every 3 evolutions thereafter
+                if (nextEvoCount == 1L || nextEvoCount % 3L == 0L) {
+                    repository.createCheckpoint(
+                        label = "Auto Milestone #$nextEvoCount",
+                        stageTitle = progression.stageTitle,
+                        identity = updatedIdentity,
+                        memoryCount = newMemCount,
+                        activeSkillCount = activeSkillCount,
+                        summary = note
+                    )
+                }
+
                 _uiState.update { it.copy(latestGrowthNote = note) }
                 appendEventLog(
                     "evolution",
                     JSONObject()
-                        .put("type", "self_evolution")
-                        .put("cycle", updatedIdentity.evolutionCount)
+                        .put("type", "steady_self_evolution")
+                        .put("cycle", nextEvoCount)
+                        .put("stage", progression.stageTitle)
                         .put("new_memory", delta.newMemoryFact ?: "")
                         .put("note", note)
                 )
@@ -986,6 +1279,7 @@ class DigitalHumanViewModel(
         activeTurnJob?.cancel()
         activePhotoJob?.cancel()
         activeEvolutionJob?.cancel()
+        activeCodeJob?.cancel()
         voiceRecorder.destroy()
         speechEngine.shutdown()
     }

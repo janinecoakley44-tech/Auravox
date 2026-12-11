@@ -164,3 +164,40 @@ test("Cross-user access, extra id field, and immutable createdAt mutations fail"
     })
   );
 });
+
+test("EvolutionCheckpoint: owner create/list/delete succeed, update & cross-user fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("checkpoints").doc("cp_1").set({
+      userId: ALICE_UID,
+      label: "Milestone #3",
+      stageTitle: "Stage II · Emerging Twin",
+      evolutionCount: 3,
+      memoryCount: 4,
+      activeSkillCount: 2,
+      companionMode: "DIGITAL_TWIN",
+      avatarName: "Aura",
+      communicationStyle: "Reflective Self-Mirror",
+      warmthLevel: 74,
+      curiosityLevel: 70,
+      directnessLevel: 66,
+      humorLevel: 48,
+      summary: "Steady progression checkpoint",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("checkpoints").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("checkpoints").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("checkpoints").doc("cp_1").update({
+      evolutionCount: 99,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("checkpoints").doc("cp_1").delete());
+});

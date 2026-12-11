@@ -57,6 +57,23 @@ service cloud.firestore {
              data.active is bool;
     }
 
+    function isValidCheckpoint(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+             data.stageTitle is string && data.stageTitle.size() >= 1 && data.stageTitle.size() <= 60 &&
+             data.evolutionCount is int && data.evolutionCount >= 0 &&
+             data.memoryCount is int && data.memoryCount >= 0 &&
+             data.activeSkillCount is int && data.activeSkillCount >= 0 &&
+             data.companionMode in ['DIGITAL_TWIN', 'COMPANION'] &&
+             data.avatarName is string && data.avatarName.size() >= 1 && data.avatarName.size() <= 30 &&
+             data.communicationStyle is string && data.communicationStyle.size() >= 1 && data.communicationStyle.size() <= 40 &&
+             data.warmthLevel is int && data.warmthLevel >= 0 && data.warmthLevel <= 100 &&
+             data.curiosityLevel is int && data.curiosityLevel >= 0 && data.curiosityLevel <= 100 &&
+             data.directnessLevel is int && data.directnessLevel >= 0 && data.directnessLevel <= 100 &&
+             data.humorLevel is int && data.humorLevel >= 0 && data.humorLevel <= 100 &&
+             data.summary is string && data.summary.size() <= 240;
+    }
+
     match /users/{userId}/identities/{identityId} {
       allow get: if isOwner(userId) && isValidId(identityId);
       allow list: if isOwner(userId);
@@ -150,6 +167,35 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(skillId);
+    }
+
+    match /users/{userId}/checkpoints/{checkpointId} {
+      allow get: if isOwner(userId) && isValidId(checkpointId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(checkpointId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'label', 'stageTitle', 'evolutionCount',
+                         'memoryCount', 'activeSkillCount', 'companionMode',
+                         'avatarName', 'communicationStyle', 'warmthLevel',
+                         'curiosityLevel', 'directnessLevel', 'humorLevel',
+                         'summary', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'label', 'stageTitle', 'evolutionCount',
+                         'memoryCount', 'activeSkillCount', 'companionMode',
+                         'avatarName', 'communicationStyle', 'warmthLevel',
+                         'curiosityLevel', 'directnessLevel', 'humorLevel',
+                         'summary', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCheckpoint(incoming(), userId);
+
+      allow update: if false;
+
+      allow delete: if isOwner(userId) && isValidId(checkpointId);
     }
   }
 }

@@ -312,4 +312,101 @@ class AuraProfileRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    fun observeCheckpoints(userId: String): Flow<List<EvolutionCheckpoint>> = flow {
+        require(userId.isNotBlank()) { "UID must not be blank" }
+        val path = "users/$userId/checkpoints"
+        emitAll(
+            db.collection("users").document(userId)
+                .collection("checkpoints")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        EvolutionCheckpoint::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createCheckpoint(
+        label: String,
+        stageTitle: String,
+        identity: IdentityProfile,
+        memoryCount: Int,
+        activeSkillCount: Int,
+        summary: String
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/checkpoints"
+        return try {
+            val uid = requireUserId()
+            val safeLabel = label.trim().ifBlank { "Milestone #${identity.evolutionCount}" }.take(80)
+            val safeStage = stageTitle.trim().ifBlank { "Stage I · Awakening Seed" }.take(60)
+            val safeName = identity.avatarName.trim().ifBlank { "Aura" }.take(30)
+            val safeStyle = identity.communicationStyle.trim().ifBlank { "Warm & Direct" }.take(40)
+            val safeMode = CompanionMode.safeValueOf(identity.companionMode).name
+            val safeSummary = summary.trim().take(240)
+
+            val docRef = db.collection("users").document(uid)
+                .collection("checkpoints").document()
+            docPath = docRef.path
+
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "label" to safeLabel,
+                    "stageTitle" to safeStage,
+                    "evolutionCount" to identity.evolutionCount.coerceAtLeast(0L),
+                    "memoryCount" to memoryCount.coerceAtLeast(0),
+                    "activeSkillCount" to activeSkillCount.coerceAtLeast(0),
+                    "companionMode" to safeMode,
+                    "avatarName" to safeName,
+                    "communicationStyle" to safeStyle,
+                    "warmthLevel" to identity.warmthLevel.coerceIn(0, 100),
+                    "curiosityLevel" to identity.curiosityLevel.coerceIn(0, 100),
+                    "directnessLevel" to identity.directnessLevel.coerceIn(0, 100),
+                    "humorLevel" to identity.humorLevel.coerceIn(0, 100),
+                    "summary" to safeSummary,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCheckpoint(checkpointId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/checkpoints/$checkpointId"
+        return try {
+            val uid = requireUserId()
+            require(checkpointId.isNotBlank()) { "Checkpoint ID required" }
+            val docRef = db.collection("users").document(uid)
+                .collection("checkpoints").document(checkpointId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
 }

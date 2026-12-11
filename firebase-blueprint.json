@@ -64,6 +64,47 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "instruction", "category", "active", "createdAt", "updatedAt"]
+    },
+    "EvolutionCheckpoint": {
+      "title": "EvolutionCheckpoint",
+      "description": "Steady evolutionary progression snapshot capturing stage, traits, and milestones.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "stageTitle": { "type": "string" },
+        "evolutionCount": { "type": "integer" },
+        "memoryCount": { "type": "integer" },
+        "activeSkillCount": { "type": "integer" },
+        "companionMode": { "type": "string", "enum": ["DIGITAL_TWIN", "COMPANION"] },
+        "avatarName": { "type": "string" },
+        "communicationStyle": { "type": "string" },
+        "warmthLevel": { "type": "integer" },
+        "curiosityLevel": { "type": "integer" },
+        "directnessLevel": { "type": "integer" },
+        "humorLevel": { "type": "integer" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "label",
+        "stageTitle",
+        "evolutionCount",
+        "memoryCount",
+        "activeSkillCount",
+        "companionMode",
+        "avatarName",
+        "communicationStyle",
+        "warmthLevel",
+        "curiosityLevel",
+        "directnessLevel",
+        "humorLevel",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -78,6 +119,10 @@
     "/users/{userId}/skills/{skillId}": {
       "schema": { "$ref": "#/entities/CustomSkill" },
       "description": "User-owned custom skills attached to the digital human."
+    },
+    "/users/{userId}/checkpoints/{checkpointId}": {
+      "schema": { "$ref": "#/entities/EvolutionCheckpoint" },
+      "description": "User-owned evolutionary progression checkpoints."
     }
   }
 }
