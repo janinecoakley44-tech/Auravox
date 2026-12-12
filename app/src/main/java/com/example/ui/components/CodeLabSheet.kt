@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -31,6 +33,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -38,11 +41,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -51,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.CodeRunResult
 import com.example.ai.CodeRuntimeMode
+import com.example.data.DataExportHelper
 import com.example.ui.theme.CyanDeep
 import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.CyanPulse
@@ -108,6 +115,7 @@ fun CodeLabSheet(
     onShareResultToChat: (CodeRunResult) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -259,19 +267,49 @@ fun CodeLabSheet(
                 }
             }
 
-            // Direct code editor
+            // Direct code editor + Copy Code header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (codeLabState.runtimeMode == CodeRuntimeMode.LOCAL_JS) {
+                        "JAVASCRIPT & HUMAN DESIGN CODE"
+                    } else {
+                        "PYTHON SOURCE (CLOUD SANDBOX)"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+                if (codeLabState.sourceCode.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            DataExportHelper.copyToClipboard(
+                                context = context,
+                                label = "Source Code",
+                                text = codeLabState.sourceCode
+                            )
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("copy_code_source_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copy source code",
+                            tint = CyanPulse,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copy Code", style = MaterialTheme.typography.labelSmall, color = CyanPulse)
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = codeLabState.sourceCode,
                 onValueChange = onSourceCodeChange,
-                label = {
-                    Text(
-                        if (codeLabState.runtimeMode == CodeRuntimeMode.LOCAL_JS) {
-                            "JavaScript & Human Design Code Editor"
-                        } else {
-                            "Python Editor (Cloud Sandbox)"
-                        }
-                    )
-                },
                 textStyle = TextStyle(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
@@ -349,12 +387,14 @@ fun CodeLabSheet(
                     color = StudioSurfaceElevated,
                     border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.65f))
                 ) {
-                    Text(
-                        text = codeLabState.appliedSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = EmeraldReady,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = codeLabState.appliedSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldReady,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                 }
             }
 
@@ -364,15 +404,28 @@ fun CodeLabSheet(
                     color = RoseDeep,
                     border = BorderStroke(1.dp, RoseError.copy(alpha = 0.6f))
                 ) {
-                    Text(
-                        text = codeLabState.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = codeLabState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                 }
             }
 
             codeLabState.lastResult?.let { result ->
+                val combinedOut = buildString {
+                    if (result.stdout.isNotBlank()) {
+                        append(result.stdout)
+                    }
+                    if (result.returnValue.isNotBlank()) {
+                        if (isNotEmpty()) append("\n")
+                        append("=> ")
+                        append(result.returnValue)
+                    }
+                }.ifBlank { "(No output)" }
+
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = StudioObsidian,
@@ -394,7 +447,8 @@ fun CodeLabSheet(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.VerifiedUser,
@@ -403,25 +457,41 @@ fun CodeLabSheet(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "${result.language.uppercase()} · ${result.outcome}",
+                                    text = "${result.language.uppercase()} · ${result.outcome} (${result.elapsedMs}ms)",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
                                     color = if (result.succeeded) EmeraldReady else RoseError
                                 )
                             }
-                            Text(
-                                text = "${result.elapsedMs}ms",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
+                            IconButton(
+                                onClick = {
+                                    DataExportHelper.copyToClipboard(
+                                        context = context,
+                                        label = "Execution Output",
+                                        text = combinedOut
+                                    )
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("copy_code_output_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copy execution output",
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
 
                         if (result.explanation.isNotBlank()) {
-                            Text(
-                                text = result.explanation,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = result.explanation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
                         }
 
                         Box(
@@ -433,24 +503,16 @@ fun CodeLabSheet(
                                 .padding(10.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            val combinedOut = buildString {
-                                if (result.stdout.isNotBlank()) {
-                                    append(result.stdout)
-                                }
-                                if (result.returnValue.isNotBlank()) {
-                                    if (isNotEmpty()) append("\n")
-                                    append("=> ")
-                                    append(result.returnValue)
-                                }
-                            }.ifBlank { "(No output)" }
-                            Text(
-                                text = combinedOut,
-                                style = TextStyle(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
+                            SelectionContainer {
+                                Text(
+                                    text = combinedOut,
+                                    style = TextStyle(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 )
-                            )
+                            }
                         }
 
                         OutlinedButton(

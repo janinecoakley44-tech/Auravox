@@ -38,13 +38,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
@@ -62,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -90,6 +95,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.audio.VoiceInputManager
 import com.example.data.CompanionMode
+import com.example.data.DataExportHelper
 import com.example.data.computeEvolutionProgression
 import com.example.model.AvatarPersona
 import com.example.model.AvatarPersonas
@@ -97,6 +103,7 @@ import com.example.model.AvatarState
 import com.example.model.ChatMessage
 import com.example.model.PipelineTelemetry
 import com.example.ui.components.CodeLabSheet
+import com.example.ui.components.DataExportSheet
 import com.example.ui.components.DigitalHumanStage
 import com.example.ui.components.IdentityMemorySkillsSheet
 import com.example.ui.components.PhotoAvatarSheet
@@ -153,6 +160,7 @@ fun DigitalHumanScreen(
     var showPhotoSheet by remember { mutableStateOf(false) }
     var showStudioSheet by remember { mutableStateOf(false) }
     var showCodeLabSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
     var pendingMicAction by remember { mutableStateOf<PendingMicAction?>(null) }
 
     val voiceManager = remember(context) {
@@ -288,6 +296,7 @@ fun DigitalHumanScreen(
                     hasMessages = uiState.messages.isNotEmpty(),
                     onOpenCodeLab = { showCodeLabSheet = true },
                     onOpenStudio = { showStudioSheet = true },
+                    onOpenExport = { showExportSheet = true },
                     onToggleMute = { viewModel.toggleMute() },
                     onOpenPipeline = { showPipelineSheet = true },
                     onClearSession = { viewModel.clearConversation() }
@@ -352,6 +361,7 @@ fun DigitalHumanScreen(
                                 messages = uiState.messages,
                                 assistantLabel = uiState.appearance.displayName.uppercase(),
                                 onSelectStarter = { viewModel.submitUserTurn(it) },
+                                onOpenExport = { showExportSheet = true },
                                 modifier = Modifier.weight(1f)
                             )
                             PromptInputBar(
@@ -415,6 +425,7 @@ fun DigitalHumanScreen(
                         messages = uiState.messages,
                         assistantLabel = uiState.appearance.displayName.uppercase(),
                         onSelectStarter = { viewModel.submitUserTurn(it) },
+                        onOpenExport = { showExportSheet = true },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -493,6 +504,10 @@ fun DigitalHumanScreen(
                 viewModel.loadCurrentHumanDesignIntoCodeLab()
                 showCodeLabSheet = true
             },
+            onOpenExportData = {
+                showStudioSheet = false
+                showExportSheet = true
+            },
             onAddMemory = { fact, cat -> viewModel.trainMemory(fact, cat) },
             onDeleteMemory = { viewModel.deleteMemory(it) },
             onAddSkill = { title, inst, cat -> viewModel.addSkill(title, inst, cat) },
@@ -528,6 +543,15 @@ fun DigitalHumanScreen(
             onDismiss = { showCodeLabSheet = false }
         )
     }
+
+    if (showExportSheet) {
+        DataExportSheet(
+            uiState = uiState,
+            codeLabState = codeLabState,
+            userEmail = userEmail,
+            onDismiss = { showExportSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -541,6 +565,7 @@ private fun StudioTopBar(
     hasMessages: Boolean,
     onOpenCodeLab: () -> Unit,
     onOpenStudio: () -> Unit,
+    onOpenExport: () -> Unit,
     onToggleMute: () -> Unit,
     onOpenPipeline: () -> Unit,
     onClearSession: () -> Unit
@@ -570,7 +595,7 @@ private fun StudioTopBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Surface(
                 onClick = onOpenCodeLab,
@@ -582,7 +607,7 @@ private fun StudioTopBar(
                     .testTag("code_lab_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -610,7 +635,7 @@ private fun StudioTopBar(
                     .testTag("studio_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -628,26 +653,32 @@ private fun StudioTopBar(
                 }
             }
 
-            Surface(
+            IconButton(
+                onClick = onOpenExport,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("export_data_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = "Retrieve, copy, or export all app data",
+                    tint = CyanGlow,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            IconButton(
                 onClick = onOpenPipeline,
-                shape = RoundedCornerShape(999.dp),
-                color = StudioSurfaceElevated,
-                border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("pipeline_button")
             ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Hub,
-                        contentDescription = stringResource(R.string.cd_pipeline_inspector),
-                        tint = CyanPulse,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Outlined.Hub,
+                    contentDescription = stringResource(R.string.cd_pipeline_inspector),
+                    tint = CyanPulse,
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             IconButton(
@@ -820,8 +851,10 @@ private fun TranscriptSection(
     messages: List<ChatMessage>,
     assistantLabel: String,
     onSelectStarter: (String) -> Unit,
+    onOpenExport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
@@ -886,14 +919,70 @@ private fun TranscriptSection(
             }
         }
     } else {
-        LazyColumn(
-            state = listState,
-            modifier = modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(messages, key = { it.id }) { msg ->
-                MessageBubble(message = msg, assistantLabel = assistantLabel)
+        Column(modifier = modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = {
+                        val transcript = DataExportHelper.buildTranscriptText(messages, assistantLabel)
+                        DataExportHelper.copyToClipboard(context, "Chat Transcript", transcript)
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("copy_chat_transcript_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = null,
+                        tint = CyanPulse,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(
+                        text = "Copy Chat",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanPulse
+                    )
+                }
+                TextButton(
+                    onClick = onOpenExport,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("retrieve_all_data_chip")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = VioletAura,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(
+                        text = "Export All",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VioletAura
+                    )
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(messages, key = { it.id }) { msg ->
+                    MessageBubble(message = msg, assistantLabel = assistantLabel)
+                }
             }
         }
     }
@@ -904,6 +993,16 @@ private fun MessageBubble(
     message: ChatMessage,
     assistantLabel: String
 ) {
+    val context = LocalContext.current
+    var copiedRecently by remember(message.id) { mutableStateOf(false) }
+
+    LaunchedEffect(copiedRecently) {
+        if (copiedRecently) {
+            kotlinx.coroutines.delay(1500)
+            copiedRecently = false
+        }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
@@ -922,18 +1021,46 @@ private fun MessageBubble(
                 color = if (message.isUser) CyanPulse.copy(alpha = 0.45f) else StudioOutline
             )
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(
-                    text = if (message.isUser) "YOU" else assistantLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (message.isUser) CyanGlow else VioletAura
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = message.text.ifBlank { "Thinking…" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            Column(modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (message.isUser) "YOU" else assistantLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (message.isUser) CyanGlow else VioletAura
+                    )
+                    if (message.text.isNotBlank()) {
+                        IconButton(
+                            onClick = {
+                                val label = if (message.isUser) "Prompt" else "$assistantLabel Reply"
+                                if (DataExportHelper.copyToClipboard(context, label, message.text)) {
+                                    copiedRecently = true
+                                }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("copy_message_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (copiedRecently) Icons.Default.Check else Icons.Default.ContentCopy,
+                                contentDescription = "Copy message text",
+                                tint = if (copiedRecently) EmeraldReady else TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                SelectionContainer {
+                    Text(
+                        text = message.text.ifBlank { "Thinking…" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                }
             }
         }
     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Memory
@@ -65,11 +68,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.CompanionMode
 import com.example.data.CustomSkill
+import com.example.data.DataExportHelper
 import com.example.data.EvolutionCheckpoint
 import com.example.data.IdentityProfile
 import com.example.data.MemoryCategory
@@ -112,6 +117,7 @@ fun IdentityMemorySkillsSheet(
     userEmail: String?,
     onSaveIdentity: (IdentityProfile) -> Unit,
     onOpenHumanDesignCode: () -> Unit,
+    onOpenExportData: () -> Unit,
     onAddMemory: (String, MemoryCategory) -> Unit,
     onDeleteMemory: (String) -> Unit,
     onAddSkill: (String, String, SkillCategory) -> Unit,
@@ -162,6 +168,21 @@ fun IdentityMemorySkillsSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = VioletAura
                     )
+                }
+                TextButton(
+                    onClick = onOpenExportData,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("studio_export_data_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = "Retrieve and export all app data",
+                        tint = CyanPulse,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Export All", style = MaterialTheme.typography.labelMedium, color = CyanPulse)
                 }
             }
 
@@ -260,6 +281,7 @@ private fun IdentityTabContent(
     onOpenHumanDesignCode: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     var companionMode by remember(identity.companionMode) {
         mutableStateOf(CompanionMode.safeValueOf(identity.companionMode))
     }
@@ -319,27 +341,64 @@ private fun IdentityTabContent(
             color = StudioSurfaceElevated,
             border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f))
         ) {
+            val blueprintSummary = buildString {
+                appendLine("HUMAN DESIGN CODE · ${humanDesign.energyType.uppercase()} (${humanDesign.profileLine})")
+                appendLine("Strategy: ${humanDesign.strategy} · Authority: ${humanDesign.innerAuthority}")
+                appendLine("Defined Centers: ${humanDesign.definedCenters.joinToString(" · ")}")
+                appendLine("Signature: ${humanDesign.signatureTheme}")
+                append("Notes: ${humanDesign.designNotes}")
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = "HUMAN DESIGN CODE · ${humanDesign.energyType.uppercase()} (${humanDesign.profileLine})",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CyanGlow,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Strategy: ${humanDesign.strategy} · Authority: ${humanDesign.innerAuthority}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Text(
-                    text = "Defined Centers: ${humanDesign.definedCenters.joinToString(" · ")}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "HUMAN DESIGN CODE · ${humanDesign.energyType.uppercase()} (${humanDesign.profileLine})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanGlow,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            DataExportHelper.copyToClipboard(
+                                context = context,
+                                label = "Human Design Blueprint",
+                                text = blueprintSummary
+                            )
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("copy_human_design_blueprint_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copy Human Design Blueprint",
+                            tint = CyanPulse,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                SelectionContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Strategy: ${humanDesign.strategy} · Authority: ${humanDesign.innerAuthority}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "Defined Centers: ${humanDesign.definedCenters.joinToString(" · ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
                 OutlinedButton(
                     onClick = onOpenHumanDesignCode,
                     border = BorderStroke(1.dp, VioletAura.copy(alpha = 0.65f)),
@@ -556,6 +615,7 @@ private fun CheckpointsTabContent(
     onRestoreCheckpoint: (EvolutionCheckpoint) -> Unit,
     onDeleteCheckpoint: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var checkpointLabel by remember { mutableStateOf("") }
     val dateFmt = remember { SimpleDateFormat("MMM d · HH:mm", Locale.US) }
 
@@ -669,26 +729,53 @@ private fun CheckpointsTabContent(
                                     color = TextSecondary
                                 )
                             }
-                            Text(
-                                text = "${cp.stageTitle} · Evo #${cp.evolutionCount} · ${cp.memoryCount} mem · ${cp.activeSkillCount} skills",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = VioletAura
-                            )
-                            Text(
-                                text = "Traits W:${cp.warmthLevel} C:${cp.curiosityLevel} D:${cp.directnessLevel} H:${cp.humorLevel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                            if (cp.summary.isNotBlank()) {
-                                Text(
-                                    text = cp.summary,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                            SelectionContainer {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "${cp.stageTitle} · Evo #${cp.evolutionCount} · ${cp.memoryCount} mem · ${cp.activeSkillCount} skills",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VioletAura
+                                    )
+                                    Text(
+                                        text = "Traits W:${cp.warmthLevel} C:${cp.curiosityLevel} D:${cp.directnessLevel} H:${cp.humorLevel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                    if (cp.summary.isNotBlank()) {
+                                        Text(
+                                            text = cp.summary,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                IconButton(
+                                    onClick = {
+                                        val cpText = buildString {
+                                            appendLine("Checkpoint: ${cp.label}")
+                                            appendLine("Stage: ${cp.stageTitle} · Evo #${cp.evolutionCount} · ${cp.memoryCount} mem · ${cp.activeSkillCount} skills")
+                                            appendLine("Name: ${cp.avatarName} (${cp.companionMode}) · Style: ${cp.communicationStyle}")
+                                            appendLine("Traits: W=${cp.warmthLevel}, C=${cp.curiosityLevel}, D=${cp.directnessLevel}, H=${cp.humorLevel}")
+                                            if (cp.summary.isNotBlank()) append("Summary: ${cp.summary}")
+                                        }
+                                        DataExportHelper.copyToClipboard(context, "Checkpoint", cpText)
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("copy_checkpoint_${cp.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy checkpoint",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                                 TextButton(
                                     onClick = { onRestoreCheckpoint(cp) },
                                     modifier = Modifier.minimumInteractiveComponentSize()
@@ -753,6 +840,7 @@ private fun MemoryTabContent(
     onAddMemory: (String, MemoryCategory) -> Unit,
     onDeleteMemory: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var newFact by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
 
@@ -881,9 +969,26 @@ private fun MemoryTabContent(
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = mem.fact,
-                                    style = MaterialTheme.typography.bodySmall
+                                SelectionContainer {
+                                    Text(
+                                        text = mem.fact,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    DataExportHelper.copyToClipboard(context, "Memory", mem.fact)
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("copy_memory_${mem.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copy memory",
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                             IconButton(
@@ -911,6 +1016,7 @@ private fun SkillsTabContent(
     onToggleSkill: (String, Boolean) -> Unit,
     onDeleteSkill: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var title by remember { mutableStateOf("") }
     var instruction by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(SkillCategory.PRODUCTIVITY) }
@@ -1035,16 +1141,39 @@ private fun SkillsTabContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${skill.title} · ${SkillCategory.safeValueOf(skill.category).label}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (skill.active) EmeraldReady else TextSecondary
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = skill.instruction,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                SelectionContainer {
+                                    Column {
+                                        Text(
+                                            text = "${skill.title} · ${SkillCategory.safeValueOf(skill.category).label}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (skill.active) EmeraldReady else TextSecondary
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = skill.instruction,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    DataExportHelper.copyToClipboard(
+                                        context = context,
+                                        label = "Skill",
+                                        text = "${skill.title} (${SkillCategory.safeValueOf(skill.category).label}): ${skill.instruction}"
+                                    )
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("copy_skill_${skill.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copy skill",
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                             Switch(
